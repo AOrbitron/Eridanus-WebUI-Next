@@ -404,7 +404,7 @@ export const WebQQPage: React.FC = () => {
 
   const botAvatar = proto?.uin
     ? `https://q1.qlogo.cn/g?b=qq&nk=${proto.uin}&s=100`
-    : '/icons/icon-128x128.png';
+    : '/eridanus-logo.png';
 
   return (
     <div

@@ -194,10 +194,10 @@ export const AppLayout: React.FC = () => {
         <div className="flex items-center justify-between gap-2 px-1">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
-              src="/icons/icon-128x128.png"
+              src="/eridanus-logo.png"
               alt="Eridanus"
-              className="w-8 h-8 rounded-xl shrink-0 object-cover border"
-              style={{ borderColor: 'var(--border)' }}
+              className="w-8 h-8 rounded-xl shrink-0 object-contain p-0.5 border"
+              style={{ borderColor: 'var(--border)', background: 'var(--tile)' }}
             />
             {!sidebarCollapsed && (
               <div className="min-w-0">

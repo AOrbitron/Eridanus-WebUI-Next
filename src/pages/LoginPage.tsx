@@ -93,7 +93,12 @@ export const LoginPage: React.FC = () => {
       {/* Top Minimal Controls */}
       <div className="relative z-10 px-6 py-4 flex items-center justify-between text-xs">
         <div className="flex items-center gap-2">
-          <img src="/icons/icon-128x128.png" alt="Eridanus" className="w-7 h-7 rounded-lg" />
+          <img
+            src="/eridanus-logo.png"
+            alt="Eridanus"
+            className="w-8 h-8 rounded-xl object-contain p-0.5 border"
+            style={{ borderColor: 'var(--border)', background: 'var(--tile)' }}
+          />
           <span className="font-semibold">Eridanus</span>
         </div>
         <div className="flex items-center gap-2">
