@@ -13,13 +13,16 @@ interface Jellyfish {
   y: number;
   vx: number;
   vy: number;
-  angle: number;
+  angle: number; // underlying 2D ocean travel direction (Boids + curl flow)
   angVel: number;
+  bellTilt: number; // real visual bell pitch from straight-up (-PI/2), strictly within [-0.86, +0.86]
+  pulsePhase: number; // phase-continuous contraction cycle
+  pulseAmp: number; // contraction amplitude: ~1.0 when climbing, ~0.42 relaxed parachute when sinking
+  tentacleDrift: number; // smoothed lateral fluid drag curving tentacles behind sideways drift
   baseSpeed: number;
   size: number;
   depthAlpha: number;
   pulseRate: number;
-  phase: number;
   indivSeed: number;
   tint: 'cool' | 'warm';
   tentacleCount: number;
@@ -49,23 +52,26 @@ function evalOceanCurlFlow(x: number, y: number, sec: number, seedOff: number): 
 }
 
 /**
- * Evaluate jellyfish density [0..1] in local coordinates:
- *   +ly = forward swimming direction (domed bell apex)
- *   -ly = trailing oral arms & slender tentacles (curving smoothly with turnBend!)
+ * Evaluate jellyfish density [0..1] in local upright-bell coordinates:
+ *   +ly = upward umbrella bell apex (always broadly upward/diagonally upward!)
+ *   -ly = trailing oral arms & slender tentacles drifting naturally below in the current
  */
 function evalJellyfishMask(
   lx: number,
   ly: number,
   pulsePhase: number,
-  turnBend: number,
+  tentacleDrift: number,
   tentacleCount: number,
+  pulseAmp: number,
 ): number {
   const rawSin = 0.5 + 0.5 * Math.sin(pulsePhase);
-  const contract = Math.pow(rawSin, 2.0);
+  const contract = Math.pow(rawSin, 2.0) * pulseAmp;
+  // When sinking gently (low pulseAmp), bell relaxes wider like a soft open parachute
+  const parachuteOpen = (1 - pulseAmp) * 0.055;
 
   // 1. Translucent Umbrella Bell Dome
-  const bellH = 0.44 + 0.055 * contract;
-  const bellW = 0.44 - 0.085 * contract;
+  const bellH = 0.44 + 0.06 * contract - parachuteOpen * 0.45;
+  const bellW = 0.44 - 0.09 * contract + parachuteOpen;
   if (ly >= -0.07 && ly <= bellH + 0.04) {
     const ny = (ly + 0.04) / (bellH + 0.04);
     if (ny >= 0 && ny <= 1.02) {
@@ -83,10 +89,11 @@ function evalJellyfishMask(
     }
   }
 
-  // 2. Trailing Oral Arms & Slender Tentacles curving naturally along turning arc
+  // 2. Trailing Oral Arms & Slender Tentacles billowing organically beneath the bell
   if (ly < 0.02 && ly > -1.32) {
     const dist = -ly;
-    const curveOffset = turnBend * dist * dist * 0.55;
+    const curveOffset = tentacleDrift * dist * dist * 0.52;
+    const spread = 1 + (1 - pulseAmp) * 0.16;
     let maxT = 0;
 
     // Central frilled oral arms (only for medium/large jellyfish)
@@ -97,7 +104,7 @@ function evalJellyfishMask(
           const prog = dist / len;
           const sway =
             curveOffset +
-            a * 0.06 * (1 - prog * 0.45) +
+            a * 0.06 * spread * (1 - prog * 0.45) +
             Math.sin(pulsePhase * 0.9 - dist * 5.6 + a * 0.9) * (0.05 + prog * 0.14);
           const armW = (0.048 + 0.016 * Math.sin(dist * 24.0)) * (1 - prog * 0.72);
           const d = Math.abs(lx - sway);
@@ -112,7 +119,7 @@ function evalJellyfishMask(
     // Slender trailing tentacles distributed across bell rim
     for (let i = 0; i < tentacleCount; i++) {
       const frac = tentacleCount === 1 ? 0 : (i / (tentacleCount - 1)) * 2 - 1; // -1..+1
-      const anchor = frac * 0.31;
+      const anchor = frac * 0.31 * spread;
       const len = 0.78 + (i % 2 === 0 ? 0.34 : 0.14);
       if (dist >= len) continue;
       const prog = dist / len;
@@ -211,19 +218,27 @@ export const AsciiJellyfishCanvas: React.FC<{
       const away = Math.atan2(by - 0.5, (bx - 0.5) * initAspect);
       const angle = away + (Math.random() < 0.5 ? 1 : -1) * (0.75 + Math.random() * 1.05);
       const speedJitter = sp.baseSpeed * (0.9 + Math.random() * 0.2);
+      const initVx = Math.cos(angle) * speedJitter * initInvAspect;
+      const initVy = Math.sin(angle) * speedJitter;
+      // Realistic initial bell tilt: always broadly upright (within +/-45 deg), leaning into horizontal drift
+      const initTilt = Math.max(-0.78, Math.min(0.78, Math.cos(angle) * 0.62));
+      const initClimbing = initVy < 0;
 
       jellies.push({
         x: bx,
         y: by,
-        vx: Math.cos(angle) * speedJitter * initInvAspect,
-        vy: Math.sin(angle) * speedJitter,
+        vx: initVx,
+        vy: initVy,
         angle,
         angVel: 0,
+        bellTilt: initTilt,
+        pulsePhase: Math.random() * Math.PI * 2,
+        pulseAmp: initClimbing ? 0.92 : 0.46,
+        tentacleDrift: -Math.cos(angle) * 0.22,
         baseSpeed: speedJitter,
         size: sp.size,
         depthAlpha: sp.depthAlpha,
         pulseRate: sp.pulseRate * (0.92 + Math.random() * 0.16),
-        phase: Math.random() * Math.PI * 2,
         indivSeed: globalFlowSeed + (Math.random() - 0.5) * 1.8,
         tint: sp.tint,
         tentacleCount: sp.tentacleCount,
@@ -274,15 +289,27 @@ export const AsciiJellyfishCanvas: React.FC<{
 
         for (let i = 0; i < jellies.length; i++) {
           const jf = jellies[i];
-          const pulsePhase = sec * jf.pulseRate + jf.phase;
-          // Organic pulse-thrust surge followed by smooth buoyant coasting
-          const thrust = Math.pow(0.5 + 0.5 * Math.sin(pulsePhase - 0.45), 2.0);
-          const speed = jf.baseSpeed * (0.52 + 0.96 * thrust);
+          const fwdX = Math.cos(jf.angle);
+          const fwdY = Math.sin(jf.angle);
+
+          // Biological climb vs relaxed parachute-sink ratio:
+          // climbFactor = 1.0 when moving upward (vy < 0), -> 0.0 when gently parachuting downward (vy > 0)
+          const climbFactor = Math.max(0, Math.min(1, 0.5 - fwdY * 0.72));
+
+          // Phase-continuous bell contraction: livelier rhythm while climbing, leisurely open-umbrella beat while sinking
+          const effectivePulseRate = jf.pulseRate * (0.54 + 0.52 * climbFactor);
+          jf.pulsePhase += dt * effectivePulseRate;
+          const targetPulseAmp = 0.40 + 0.60 * climbFactor;
+          jf.pulseAmp += (targetPulseAmp - jf.pulseAmp) * Math.min(1, dt * 2.2);
+
+          // Real jellyfish thrust peaks right after contraction when climbing; parachutes gently & slower when descending
+          const thrust = Math.pow(0.5 + 0.5 * Math.sin(jf.pulsePhase - 0.45), 2.0);
+          const climbSpeed = jf.baseSpeed * (0.44 + 1.12 * thrust);
+          const sinkSpeed = jf.baseSpeed * (0.56 + 0.24 * thrust);
+          const speed = sinkSpeed + (climbSpeed - sinkSpeed) * climbFactor;
 
           // 1. Divergence-free 2D ocean curl-noise current (unique every visit + slowly evolving)
           const flow = evalOceanCurlFlow(jf.x * aspect, jf.y, sec, jf.indivSeed);
-          const fwdX = Math.cos(jf.angle);
-          const fwdY = Math.sin(jf.angle);
 
           // 2. Reynolds Boids Flocking tailored for a loose organic jellyfish smack:
           //    Separation (strong, prevents overlap) + Alignment (soft, natural peer drift) + Cohesion (very faint)
@@ -379,11 +406,30 @@ export const AsciiJellyfishCanvas: React.FC<{
           jf.angVel += (targetAngVel - jf.angVel) * Math.min(1, dt * 4.2);
           jf.angle += jf.angVel * dt;
 
-          // Aspect-correct motion so bell apex always aligns with true pixel trajectory
+          // Aspect-correct motion across the tank
           jf.vx += (Math.cos(jf.angle) * speed * invAspect - jf.vx) * Math.min(1, dt * 4.8);
           jf.vy += (Math.sin(jf.angle) * speed - jf.vy) * Math.min(1, dt * 4.8);
           jf.x += jf.vx * dt;
           jf.y += jf.vy * dt;
+
+          // Real-world upright bell orientation:
+          // - Climbing / diagonal upward: bell leans naturally into swim direction (max +/-50 deg)
+          // - Parachuting / gently descending: bell stays gracefully upright with soft lateral drift lean (max +/-26 deg)
+          const vxNorm = jf.vx * aspect;
+          const vyNorm = jf.vy;
+          const spdNorm = Math.max(0.008, Math.hypot(vxNorm, vyNorm));
+          const climbTilt = Math.max(-0.86, Math.min(0.86, Math.atan2(vxNorm, Math.max(0.008, -vyNorm)) * 0.85));
+          const sinkTilt = Math.max(-0.45, Math.min(0.45, (vxNorm / spdNorm) * 0.42));
+          const desiredTilt = sinkTilt + (climbTilt - sinkTilt) * climbFactor;
+          jf.bellTilt += (desiredTilt - jf.bellTilt) * Math.min(1, dt * 2.4);
+
+          // Physical fluid drag curves trailing tentacles naturally opposite to sideways drift
+          const bellAngle = -Math.PI / 2 + jf.bellTilt;
+          const bFx = Math.cos(bellAngle);
+          const bFy = Math.sin(bellAngle);
+          const lateralSlip = (-vxNorm * bFy + vyNorm * bFx) / spdNorm;
+          const targetDrift = Math.max(-0.78, Math.min(0.78, -lateralSlip * 0.55 - (desiredTilt - jf.bellTilt) * 0.45));
+          jf.tentacleDrift += (targetDrift - jf.tentacleDrift) * Math.min(1, dt * 3.0);
 
           // Safety clamp for extreme tab-sleep resume
           if (jf.x < 0.03) jf.x = 0.03;
@@ -411,16 +457,18 @@ export const AsciiJellyfishCanvas: React.FC<{
             const rad = scaleUnit * jf.size;
             if (dx * dx + dy * dy > rad * rad * 1.95) continue;
 
-            const fx = Math.cos(jf.angle);
-            const fy = Math.sin(jf.angle);
+            const bellAngle = -Math.PI / 2 + jf.bellTilt;
+            const fx = Math.cos(bellAngle);
+            const fy = Math.sin(bellAngle);
             const ly = (dx * fx + dy * fy) / rad;
             const lx = (-dx * fy + dy * fx) / rad;
             const m = evalJellyfishMask(
               lx,
               ly,
-              sec * jf.pulseRate + jf.phase,
-              Math.max(-0.85, Math.min(0.85, jf.angVel * 1.45)),
+              jf.pulsePhase,
+              jf.tentacleDrift,
               jf.tentacleCount,
+              jf.pulseAmp,
             );
             const weighted = m * jf.depthAlpha;
             if (weighted > bestAlpha) {
