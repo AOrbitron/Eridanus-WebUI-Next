@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 export type ThemeMode = 'light' | 'dark';
-export type ChatBackdrop = 'shark' | 'spectral' | 'clean';
+export type AmbientBackdrop = 'jellyfish' | 'clean';
 
 export interface ToastItem {
   id: number;
@@ -19,10 +19,11 @@ export interface AudioTrack {
 interface AppState {
   theme: ThemeMode;
   sidebarCollapsed: boolean;
-  chatBackdrop: ChatBackdrop;
+  backdrop: AmbientBackdrop;
   account: string;
   authenticated: boolean;
   authChecked: boolean;
+  mustChangePassword: boolean;
   cmdOpen: boolean;
   glitchPulse: number;
   toasts: ToastItem[];
@@ -32,8 +33,8 @@ interface AppState {
   toggleTheme: () => void;
   toggleSidebar: () => void;
   setSidebarCollapsed: (v: boolean) => void;
-  setChatBackdrop: (b: ChatBackdrop) => void;
-  setAuth: (authenticated: boolean, account?: string) => void;
+  setBackdrop: (b: AmbientBackdrop) => void;
+  setAuth: (authenticated: boolean, account?: string, mustChangePassword?: boolean) => void;
   setCmdOpen: (open: boolean) => void;
   pushToast: (text: string, type?: ToastItem['type']) => void;
   removeToast: (id: number) => void;
@@ -44,20 +45,25 @@ const initialTheme: ThemeMode =
   (localStorage.getItem('eridanus_theme') as ThemeMode) ||
   (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 
-const initialBackdrop: ChatBackdrop =
-  (localStorage.getItem('eridanus_chat_backdrop') as ChatBackdrop) || 'shark';
+const rawSavedBackdrop = localStorage.getItem('eridanus_backdrop');
+const initialBackdrop: AmbientBackdrop =
+  rawSavedBackdrop === 'jellyfish' || rawSavedBackdrop === 'clean'
+    ? rawSavedBackdrop
+    : 'jellyfish';
 
 document.documentElement.setAttribute('data-theme', initialTheme);
+document.documentElement.setAttribute('data-backdrop', initialBackdrop);
 
 let toastSeq = 1;
 
 export const useAppStore = create<AppState>((set, get) => ({
   theme: initialTheme,
   sidebarCollapsed: localStorage.getItem('eridanus_sb_collapsed') === '1',
-  chatBackdrop: initialBackdrop,
+  backdrop: initialBackdrop,
   account: '',
   authenticated: false,
   authChecked: false,
+  mustChangePassword: false,
   cmdOpen: false,
   glitchPulse: 0,
   toasts: [],
@@ -81,12 +87,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     localStorage.setItem('eridanus_sb_collapsed', v ? '1' : '0');
     set({ sidebarCollapsed: v });
   },
-  setChatBackdrop: (b) => {
-    localStorage.setItem('eridanus_chat_backdrop', b);
-    set({ chatBackdrop: b });
+  setBackdrop: (b) => {
+    localStorage.setItem('eridanus_backdrop', b);
+    document.documentElement.setAttribute('data-backdrop', b);
+    set({ backdrop: b });
   },
-  setAuth: (authenticated, account = '') =>
-    set({ authenticated, account, authChecked: true }),
+  setAuth: (authenticated, account = '', mustChangePassword = false) =>
+    set({ authenticated, account, mustChangePassword, authChecked: true }),
   setCmdOpen: (open) => set({ cmdOpen: open }),
   pushToast: (text, type = 'info') => {
     const id = toastSeq++;

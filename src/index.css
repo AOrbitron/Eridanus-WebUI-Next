@@ -1,29 +1,62 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "LXGW WenKai";
+  src: url("/api/fonts/LXGWWenKai-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "LXGW WenKai";
+  src: url("/api/fonts/LXGWWenKai-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "LXGW WenKai";
+  src: url("/api/fonts/LXGWWenKai-Bold.ttf") format("truetype");
+  font-weight: 600 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "LXGW WenKai Mono";
+  src: url("/api/fonts/LXGWWenKaiMono-Medium.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
-  --bg: #f5f6f8;
-  --sidebar: #ffffff;
-  --card: #ffffff;
-  --tile: #f4f5f7;
-  --tile-hover: #ecedf1;
-  --border: rgba(15, 23, 42, 0.08);
-  --border-hi: rgba(15, 23, 42, 0.22);
-  --ink: #14161a;
-  --muted: #6c7381;
-  --solid: #16181d;
+  --bg: #f3f3f5;
+  --sidebar: rgba(252, 252, 253, 0.80);
+  --card: rgba(255, 255, 255, 0.80);
+  --tile: rgba(242, 242, 245, 0.78);
+  --tile-hover: rgba(232, 233, 237, 0.88);
+  --border: rgba(18, 19, 22, 0.10);
+  --border-hi: rgba(18, 19, 22, 0.28);
+  --ink: #111216;
+  --muted: #555861;
+  --solid: #141519;
   --solid-fg: #ffffff;
   --ok: #12b76a;
-  --ok-soft: rgba(18, 183, 106, 0.12);
+  --ok-soft: rgba(18, 183, 106, 0.14);
   --warn: #d97706;
-  --warn-soft: rgba(217, 119, 6, 0.12);
+  --warn-soft: rgba(217, 119, 6, 0.14);
   --err: #dc2626;
-  --err-soft: rgba(220, 38, 38, 0.11);
-  --shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
-  --shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.09);
-  --grid-line: rgba(15, 23, 42, 0.045);
-  --veil: rgba(255, 255, 255, 0.92);
-  --font-sans: "Inter", "PingFang SC", "Segoe UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  --err-soft: rgba(220, 38, 38, 0.13);
+  --shadow: 0 4px 20px rgba(15, 16, 20, 0.06);
+  --shadow-lg: 0 16px 40px rgba(15, 16, 20, 0.12);
+  --grid-line: rgba(18, 19, 22, 0.055);
+  --veil: rgba(255, 255, 255, 0.82);
+  --glass-blur: blur(18px) saturate(110%);
+  --font-sans: "LXGW WenKai", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-mono: "LXGW WenKai Mono", "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
 
   /* QQ NT Light */
   --qq-rail: #eceef2;
@@ -40,27 +73,28 @@
 }
 
 [data-theme="dark"] {
-  --bg: #0e1014;
-  --sidebar: #13161c;
-  --card: #171a21;
-  --tile: #1e222b;
-  --tile-hover: #252a36;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-hi: rgba(255, 255, 255, 0.22);
-  --ink: #f2f4f8;
-  --muted: #8b93a5;
-  --solid: #f2f4f8;
-  --solid-fg: #111318;
+  --bg: #07080d;
+  --sidebar: rgba(15, 18, 25, 0.72);
+  --card: rgba(18, 21, 29, 0.68);
+  --tile: rgba(28, 32, 44, 0.64);
+  --tile-hover: rgba(38, 44, 60, 0.78);
+  --border: rgba(255, 255, 255, 0.1);
+  --border-hi: rgba(255, 255, 255, 0.25);
+  --ink: #f3f5fa;
+  --muted: #939db2;
+  --solid: #f3f5fa;
+  --solid-fg: #101218;
   --ok: #32d583;
-  --ok-soft: rgba(50, 213, 131, 0.14);
+  --ok-soft: rgba(50, 213, 131, 0.16);
   --warn: #fbbf24;
-  --warn-soft: rgba(251, 191, 36, 0.14);
+  --warn-soft: rgba(251, 191, 36, 0.16);
   --err: #f87171;
-  --err-soft: rgba(248, 113, 113, 0.14);
-  --shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
-  --shadow-lg: 0 18px 40px rgba(0, 0, 0, 0.45);
-  --grid-line: rgba(255, 255, 255, 0.04);
-  --veil: rgba(14, 16, 20, 0.88);
+  --err-soft: rgba(248, 113, 113, 0.16);
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.36);
+  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.55);
+  --grid-line: rgba(255, 255, 255, 0.045);
+  --veil: rgba(10, 12, 18, 0.78);
+  --glass-blur: blur(18px) saturate(135%);
 
   /* QQ NT Dark */
   --qq-rail: #141416;
@@ -89,11 +123,33 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
+[data-backdrop="clean"] {
+  --sidebar: #ffffff;
+  --card: #ffffff;
+  --tile: #f4f5f7;
+  --glass-blur: none;
+}
+
+[data-theme="dark"][data-backdrop="clean"] {
+  --sidebar: #13161c;
+  --card: #171a21;
+  --tile: #1e222b;
+  --glass-blur: none;
+}
+
 .m-card {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 18px;
   box-shadow: var(--shadow);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+}
+
+.m-glass-bar {
+  background: var(--sidebar);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
 }
 
 .m-tile {
@@ -148,6 +204,13 @@ body,
   outline: none;
   border-color: var(--border-hi);
   background: var(--card);
+}
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--ink);
+  -webkit-box-shadow: 0 0 0 1000px var(--bg) inset;
+  transition: background-color 5000s ease-in-out 0s;
 }
 
 .m-mono {

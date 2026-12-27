@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Search,
   Save,
@@ -16,6 +16,9 @@ import {
   SlidersHorizontal,
   ListPlus,
   X,
+  FileText,
+  Check,
+  ExternalLink,
 } from 'lucide-react';
 import { api, authUrl } from '@/lib/api';
 import { useAppStore } from '@/store/useAppStore';
@@ -77,14 +80,45 @@ function isSensitiveKey(k: string): boolean {
   );
 }
 
+/** 安全渲染注释文本，自动将 http(s) 链接转为可点击外链（免 dangerouslySetInnerHTML）。 */
+const CommentText: React.FC<{ text: string }> = ({ text }) => {
+  const parts = text.split(/(https?:\/\/[^\s)）\]】]+)/g);
+  return (
+    <div className="text-[13px] leading-relaxed break-words" style={{ color: 'var(--muted)' }}>
+      {parts.map((part, idx) =>
+        /^https?:\/\//.test(part) ? (
+          <a
+            key={idx}
+            href={part}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-2 inline-flex items-center gap-0.5 break-all"
+            style={{ color: 'var(--ink)' }}
+          >
+            {part}
+            <ExternalLink className="w-3 h-3 inline shrink-0" />
+          </a>
+        ) : (
+          <React.Fragment key={idx}>{part}</React.Fragment>
+        ),
+      )}
+    </div>
+  );
+};
+
 export const ConfigCenterPage: React.FC = () => {
   const { pushToast } = useAppStore();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [files, setFiles] = useState<string[]>([]);
-  const [fileFilter, setFileFilter] = useState('');
   const [currentFile, setCurrentFile] = useState(searchParams.get('file') || '');
   const [highlightPath, setHighlightPath] = useState(searchParams.get('path') || '');
+
+  // Searchable dropdown file switcher
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [fileFilter, setFileFilter] = useState('');
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
   const [viewMode, setViewMode] = useState<'form' | 'raw'>('form');
   const [yamlObj, setYamlObj] = useState<any>(null);
@@ -100,7 +134,8 @@ export const ConfigCenterPage: React.FC = () => {
   // Raw source editor
   const [rawYamlText, setRawYamlText] = useState('');
 
-  // Cross-file search
+  // Cross-file search drawer/panel
+  const [searchOpen, setSearchOpen] = useState(false);
   const [globalQuery, setGlobalQuery] = useState('');
   const [globalHits, setGlobalHits] = useState<any[]>([]);
   const [searchingGlobal, setSearchingGlobal] = useState(false);
@@ -135,12 +170,25 @@ export const ConfigCenterPage: React.FC = () => {
     if (p) setHighlightPath(p);
   }, [searchParams, files]);
 
+  // Close dropdown on outside click
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [dropdownOpen]);
+
   const loadSelectedFile = async (fname: string) => {
     if (!fname) return;
     setLoading(true);
     setValidationErrors({});
     setRawNumericDrafts({});
     setArraySelection({});
+    setCollapsedGroups({});
     try {
       const [formRes, rawRes] = await Promise.all([api.loadYamlFile(fname), api.getYamlRaw(fname)]);
       if (formRes.error) {
@@ -168,12 +216,18 @@ export const ConfigCenterPage: React.FC = () => {
     if (!highlightPath || loading || viewMode !== 'form') return;
     const t = window.setTimeout(() => {
       const el = document.querySelector(`[data-yaml-path="${CSS.escape(highlightPath)}"]`);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }, 120);
     return () => window.clearTimeout(t);
   }, [highlightPath, loading, viewMode, currentFile]);
+
+  const selectFile = (fname: string) => {
+    setCurrentFile(fname);
+    setHighlightPath('');
+    setDropdownOpen(false);
+    setFileFilter('');
+    setSearchParams({ file: fname });
+  };
 
   const handleGlobalSearch = async () => {
     const kw = globalQuery.trim();
@@ -330,56 +384,84 @@ export const ConfigCenterPage: React.FC = () => {
     setBatchText('');
   };
 
-  const renderValueEditor = (val: any, path: string, keyName: string, depth: number): React.ReactNode => {
-    const kind: FieldKind =
-      schemaMap[path] ||
-      (val === null || val === undefined
-        ? 'null'
-        : typeof val === 'boolean'
-          ? 'boolean'
-          : typeof val === 'number'
-            ? Number.isInteger(val)
-              ? 'integer'
-              : 'float'
-            : Array.isArray(val)
-              ? 'array'
-              : typeof val === 'object'
-                ? 'object'
-                : 'string');
+  const getFieldKind = (val: any, path: string): FieldKind =>
+    schemaMap[path] ||
+    (val === null || val === undefined
+      ? 'null'
+      : typeof val === 'boolean'
+        ? 'boolean'
+        : typeof val === 'number'
+          ? Number.isInteger(val)
+            ? 'integer'
+            : 'float'
+          : Array.isArray(val)
+            ? 'array'
+            : typeof val === 'object'
+              ? 'object'
+              : 'string');
 
-    // 1. Boolean
-    if (kind === 'boolean' || typeof val === 'boolean') {
+  const renderControl = (val: any, path: string, keyName: string): React.ReactNode => {
+    if (path === 'help_menu.content') {
       return (
         <button
           type="button"
-          onClick={() => setYamlObj((prev: any) => setByPath(prev, path, !val))}
-          className={`${val ? 'm-btn' : 'm-btn-ghost'} px-3 py-1 text-xs m-mono`}
+          onClick={() => navigate('/menu')}
+          className="m-btn px-4 py-2 text-xs font-medium"
         >
-          {val ? 'true · 开启' : 'false · 关闭'}
+          前往帮助菜单编辑器修改 ↗
         </button>
       );
     }
 
-    // 2. Number (integer / float with strict validation)
+    const kind = getFieldKind(val, path);
+
+    // 1. Boolean — tactile toggle switch
+    if (kind === 'boolean' || typeof val === 'boolean') {
+      return (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={Boolean(val)}
+          onClick={() => setYamlObj((prev: any) => setByPath(prev, path, !val))}
+          className="inline-flex items-center gap-2.5 cursor-pointer group"
+        >
+          <span
+            className="w-11 h-6 rounded-full p-0.5 transition-colors flex items-center"
+            style={{
+              background: val ? 'var(--ok)' : 'var(--tile)',
+              border: `1px solid ${val ? 'var(--ok)' : 'var(--border-hi)'}`,
+            }}
+          >
+            <span
+              className="w-5 h-5 rounded-full transition-transform shadow-sm"
+              style={{
+                background: '#ffffff',
+                transform: val ? 'translateX(20px)' : 'translateX(0px)',
+              }}
+            />
+          </span>
+          <span className="text-xs m-mono" style={{ color: val ? 'var(--ink)' : 'var(--muted)' }}>
+            {val ? '已开启 (true)' : '已关闭 (false)'}
+          </span>
+        </button>
+      );
+    }
+
+    // 2. Integer / Float with strict validation
     if (kind === 'integer' || kind === 'float' || typeof val === 'number') {
       const display = rawNumericDrafts[path] !== undefined ? rawNumericDrafts[path] : String(val ?? '');
       const err = validationErrors[path];
       return (
-        <div className="space-y-1 w-full max-w-xs">
-          <div className="flex items-center gap-2">
-            <input
-              value={display}
-              onChange={(e) => handleNumberChange(path, e.target.value, kind)}
-              className="w-full m-input px-3 py-1.5 text-xs m-mono"
-              style={{ borderColor: err ? 'var(--err)' : undefined }}
-            />
-            <span className="text-[10px] m-mono px-1.5 py-0.5 rounded m-card shrink-0" style={{ color: 'var(--muted)' }}>
-              {kind === 'integer' ? 'int' : 'float'}
-            </span>
-          </div>
+        <div className="space-y-1.5 max-w-sm">
+          <input
+            value={display}
+            onChange={(e) => handleNumberChange(path, e.target.value, kind)}
+            className="w-full m-input px-3.5 py-2 text-sm m-mono"
+            style={{ borderColor: err ? 'var(--err)' : undefined }}
+          />
           {err && (
-            <div className="text-[11px] flex items-center gap-1" style={{ color: 'var(--err)' }}>
-              <AlertCircle className="w-3 h-3" />
+            <div className="text-xs flex items-center gap-1.5" style={{ color: 'var(--err)' }}>
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
               <span>{err}</span>
             </div>
           )}
@@ -387,7 +469,7 @@ export const ConfigCenterPage: React.FC = () => {
       );
     }
 
-    // 3. Array (supports primitives, numbers, objects, batch select/delete/add)
+    // 3. Array (primitives, numbers, nested objects + batch tools)
     if (Array.isArray(val)) {
       const selMap = arraySelection[path] || {};
       const selectedCount = Object.values(selMap).filter(Boolean).length;
@@ -396,61 +478,67 @@ export const ConfigCenterPage: React.FC = () => {
       const revealed = Boolean(revealedSecrets[path]);
 
       return (
-        <div className="w-full space-y-2">
-          <div className="space-y-2">
-            {val.map((item, idx) => {
-              const itemPath = `${path}[${idx}]`;
-              const isObj = typeof item === 'object' && item !== null && !Array.isArray(item);
-              const isNum = typeof item === 'number';
-              return (
-                <div key={idx} className="flex items-start gap-2">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(selMap[idx])}
-                    onChange={(e) =>
-                      setArraySelection((prev) => ({
-                        ...prev,
-                        [path]: { ...(prev[path] || {}), [idx]: e.target.checked },
-                      }))
-                    }
-                    className="mt-2 shrink-0"
-                  />
-                  {isObj ? (
-                    <div className="flex-1 m-card p-3 space-y-2.5">
-                      {Object.entries(item).map(([ok, ov]) => (
-                        <div key={ok} className="space-y-1">
-                          <div className="text-[11px] m-mono font-semibold">{ok}</div>
-                          {renderValueEditor(ov, `${itemPath}.${ok}`, ok, depth + 1)}
-                        </div>
-                      ))}
-                    </div>
-                  ) : isNum ? (
-                    renderValueEditor(item, itemPath, `${keyName}_${idx}`, depth + 1)
-                  ) : (
+        <div className="space-y-2.5 max-w-3xl">
+          {val.length === 0 ? (
+            <div className="text-xs py-1" style={{ color: 'var(--muted)' }}>
+              当前为空列表 []
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {val.map((item, idx) => {
+                const itemPath = `${path}[${idx}]`;
+                const isObj = typeof item === 'object' && item !== null && !Array.isArray(item);
+                const isNum = typeof item === 'number';
+                return (
+                  <div key={idx} className="flex items-start gap-2.5">
                     <input
-                      type={secretArr && !revealed ? 'password' : 'text'}
-                      value={item === null || item === undefined ? '' : String(item)}
-                      onChange={(e) => {
-                        const nextArr = [...val];
-                        nextArr[idx] = e.target.value;
-                        setYamlObj((prev: any) => setByPath(prev, path, nextArr));
-                      }}
-                      className="flex-1 m-input px-3 py-1.5 text-xs m-mono"
+                      type="checkbox"
+                      checked={Boolean(selMap[idx])}
+                      onChange={(e) =>
+                        setArraySelection((prev) => ({
+                          ...prev,
+                          [path]: { ...(prev[path] || {}), [idx]: e.target.checked },
+                        }))
+                      }
+                      className="mt-2.5 shrink-0"
                     />
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                    {isObj ? (
+                      <div className="flex-1 pl-4 border-l-2 space-y-3 py-1" style={{ borderColor: 'var(--border)' }}>
+                        {Object.entries(item).map(([ok, ov]) => (
+                          <div key={ok} className="space-y-1">
+                            <div className="text-xs m-mono font-semibold">{ok}</div>
+                            {renderControl(ov, `${itemPath}.${ok}`, ok)}
+                          </div>
+                        ))}
+                      </div>
+                    ) : isNum ? (
+                      <div className="flex-1">{renderControl(item, itemPath, `${keyName}_${idx}`)}</div>
+                    ) : (
+                      <input
+                        type={secretArr && !revealed ? 'password' : 'text'}
+                        value={item === null || item === undefined ? '' : String(item)}
+                        onChange={(e) => {
+                          const nextArr = [...val];
+                          nextArr[idx] = e.target.value;
+                          setYamlObj((prev: any) => setByPath(prev, path, nextArr));
+                        }}
+                        className="flex-1 m-input px-3.5 py-2 text-sm m-mono"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
-          <div className="flex items-center gap-1.5 flex-wrap text-[11px] pt-1">
+          <div className="flex items-center gap-2 flex-wrap text-xs pt-1">
             {secretArr && (
               <button
                 type="button"
                 onClick={() => setRevealedSecrets((p) => ({ ...p, [path]: !p[path] }))}
-                className="m-btn-ghost px-2.5 py-1 inline-flex items-center gap-1"
+                className="m-btn-ghost px-3 py-1.5 inline-flex items-center gap-1"
               >
-                {revealed ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                {revealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 <span>{revealed ? '隐藏密钥' : '显示明文'}</span>
               </button>
             )}
@@ -465,10 +553,10 @@ export const ConfigCenterPage: React.FC = () => {
                       : '';
                 setYamlObj((prev: any) => setByPath(prev, path, [...val, sample]));
               }}
-              className="m-btn-ghost px-2.5 py-1 inline-flex items-center gap-1"
+              className="m-btn-ghost px-3 py-1.5 inline-flex items-center gap-1"
             >
-              <Plus className="w-3 h-3" />
-              <span>新增项</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>添加一项</span>
             </button>
             <button
               type="button"
@@ -476,10 +564,10 @@ export const ConfigCenterPage: React.FC = () => {
                 setBatchPath(path);
                 setBatchText('');
               }}
-              className="m-btn-ghost px-2.5 py-1 inline-flex items-center gap-1"
+              className="m-btn-ghost px-3 py-1.5 inline-flex items-center gap-1"
             >
-              <ListPlus className="w-3 h-3" />
-              <span>按行批量添加</span>
+              <ListPlus className="w-3.5 h-3.5" />
+              <span>批量添加</span>
             </button>
             {val.length > 0 && (
               <button
@@ -491,7 +579,7 @@ export const ConfigCenterPage: React.FC = () => {
                   });
                   setArraySelection((p) => ({ ...p, [path]: nextMap }));
                 }}
-                className="m-btn-ghost px-2.5 py-1"
+                className="m-btn-ghost px-3 py-1.5"
               >
                 {allSelected ? '取消全选' : '全选'}
               </button>
@@ -504,11 +592,11 @@ export const ConfigCenterPage: React.FC = () => {
                   setYamlObj((prev: any) => setByPath(prev, path, nextArr));
                   setArraySelection((p) => ({ ...p, [path]: {} }));
                 }}
-                className="m-btn-ghost px-2.5 py-1 inline-flex items-center gap-1"
+                className="m-btn-ghost px-3 py-1.5 inline-flex items-center gap-1"
                 style={{ color: 'var(--err)' }}
               >
-                <Trash2 className="w-3 h-3" />
-                <span>删除所选 ({selectedCount})</span>
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>删除选中 ({selectedCount})</span>
               </button>
             )}
           </div>
@@ -516,89 +604,28 @@ export const ConfigCenterPage: React.FC = () => {
       );
     }
 
-    // 4. Nested Object (Recursive!)
-    if (typeof val === 'object' && val !== null) {
-      const keys = keyOrder[path] ? keyOrder[path].filter((k) => k in val) : Object.keys(val);
-      const extraKeys = Object.keys(val).filter((k) => !keys.includes(k));
-      const orderedKeys = [...keys, ...extraKeys];
-      const collapsed = Boolean(collapsedGroups[path]);
-
-      return (
-        <div className="w-full space-y-2">
-          <button
-            type="button"
-            onClick={() => setCollapsedGroups((p) => ({ ...p, [path]: !p[path] }))}
-            className="inline-flex items-center gap-1 text-[11px] m-mono cursor-pointer"
-            style={{ color: 'var(--muted)' }}
-          >
-            {collapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            <span>{collapsed ? `展开嵌套组 (${orderedKeys.length} 项)` : `收起嵌套组 (${orderedKeys.length} 项)`}</span>
-          </button>
-          {!collapsed && (
-            <div
-              className="pl-3.5 border-l-2 space-y-2.5"
-              style={{ borderColor: 'var(--border)' }}
-            >
-              {orderedKeys.map((childKey) => {
-                const cPath = path ? `${path}.${childKey}` : childKey;
-                const cVal = val[childKey];
-                const cmt = comments[cPath];
-                const isHl = highlightPath === cPath;
-                const isChildComplex = typeof cVal === 'object' && cVal !== null;
-                return (
-                  <div
-                    key={cPath}
-                    data-yaml-path={cPath}
-                    className={`rounded-xl p-3 border transition-colors ${
-                      isChildComplex ? 'space-y-2.5' : 'flex flex-col sm:flex-row sm:items-center justify-between gap-2.5'
-                    }`}
-                    style={{
-                      background: depth % 2 === 0 ? 'var(--tile)' : 'var(--card)',
-                      borderColor: isHl ? 'var(--solid)' : 'var(--border)',
-                    }}
-                  >
-                    <div className="space-y-0.5 min-w-0">
-                      <div className="m-mono font-semibold text-xs break-all">{childKey}</div>
-                      {cmt && (
-                        <div className="text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-                          {cmt}
-                        </div>
-                      )}
-                    </div>
-                    <div className={isChildComplex ? 'w-full' : 'sm:min-w-[240px] flex sm:justify-end'}>
-                      {renderValueEditor(cVal, cPath, childKey, depth + 1)}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    // 5. String / Null (with secret mask toggle for sensitive fields)
+    // 4. String / Null (secret mask or spacious input/textarea)
     const strVal = val === null || val === undefined ? '' : String(val);
     const sensitive = isSensitiveKey(keyName);
     const revealed = Boolean(revealedSecrets[path]);
-    const isLong = !sensitive && (strVal.includes('\n') || strVal.length > 68);
+    const isLong = !sensitive && (strVal.includes('\n') || strVal.length > 72);
 
     if (sensitive) {
       return (
-        <div className="flex items-center gap-1.5 w-full max-w-sm">
+        <div className="flex items-center gap-2 max-w-xl">
           <input
             type={revealed ? 'text' : 'password'}
             value={strVal}
             onChange={(e) => setYamlObj((prev: any) => setByPath(prev, path, e.target.value))}
-            className="flex-1 m-input px-3 py-1.5 text-xs m-mono"
+            className="flex-1 m-input px-3.5 py-2 text-sm m-mono"
           />
           <button
             type="button"
             onClick={() => setRevealedSecrets((p) => ({ ...p, [path]: !p[path] }))}
-            className="w-7 h-7 rounded-lg m-card flex items-center justify-center shrink-0 cursor-pointer"
-            title={revealed ? '隐藏' : '显示'}
+            className="w-9 h-9 rounded-xl m-tile flex items-center justify-center shrink-0 cursor-pointer"
+            title={revealed ? '隐藏' : '显示明文'}
           >
-            {revealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            {revealed ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
           </button>
         </div>
       );
@@ -607,10 +634,10 @@ export const ConfigCenterPage: React.FC = () => {
     if (isLong) {
       return (
         <textarea
-          rows={Math.min(6, Math.max(2, strVal.split('\n').length))}
+          rows={Math.min(8, Math.max(3, strVal.split('\n').length + 1))}
           value={strVal}
           onChange={(e) => setYamlObj((prev: any) => setByPath(prev, path, e.target.value))}
-          className="w-full max-w-md m-input p-2.5 text-xs m-mono"
+          className="w-full max-w-3xl m-input p-3 text-sm leading-relaxed"
         />
       );
     }
@@ -619,8 +646,149 @@ export const ConfigCenterPage: React.FC = () => {
       <input
         value={strVal}
         onChange={(e) => setYamlObj((prev: any) => setByPath(prev, path, e.target.value))}
-        className="w-full max-w-sm m-input px-3 py-1.5 text-xs m-mono"
+        className="w-full max-w-2xl m-input px-3.5 py-2 text-sm m-mono"
       />
+    );
+  };
+
+  /** 扁平清晰、无多层卡片套娃的递归字段渲染器 */
+  const renderSectionEntries = (obj: Record<string, any>, parentPath: string, depth: number) => {
+    const ordered = keyOrder[parentPath]
+      ? keyOrder[parentPath].filter((k) => k in obj)
+      : Object.keys(obj);
+    const extras = Object.keys(obj).filter((k) => !ordered.includes(k));
+    const keys = [...ordered, ...extras];
+
+    return (
+      <div className={depth === 0 ? 'space-y-6' : 'space-y-5'}>
+        {keys.map((k) => {
+          const val = obj[k];
+          const path = parentPath ? `${parentPath}.${k}` : k;
+          const cmt = comments[path];
+          const isObj = typeof val === 'object' && val !== null && !Array.isArray(val);
+          const isHl = highlightPath === path;
+          const kind = getFieldKind(val, path);
+
+          // 嵌套对象：仅使用清爽标题 + 单条左缩进引导线，背景完全透明，绝不套娃灰框
+          if (isObj) {
+            const collapsed = Boolean(collapsedGroups[path]);
+            const childCount = Object.keys(val).length;
+            return (
+              <div
+                key={path}
+                id={`cfg-sec-${path}`}
+                data-yaml-path={path}
+                className={
+                  depth === 0
+                    ? 'm-card p-5 sm:p-6 space-y-4'
+                    : 'pt-3 space-y-3.5'
+                }
+                style={
+                  isHl
+                    ? { outline: '2px solid var(--solid)', outlineOffset: '2px', borderRadius: '14px' }
+                    : undefined
+                }
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setCollapsedGroups((p) => ({ ...p, [path]: !p[path] }))}
+                    className="text-left space-y-1 cursor-pointer group min-w-0"
+                  >
+                    <div className="flex items-center gap-2">
+                      {collapsed ? (
+                        <ChevronRight className="w-4 h-4 shrink-0" style={{ color: 'var(--muted)' }} />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 shrink-0" style={{ color: 'var(--muted)' }} />
+                      )}
+                      <span
+                        className={`m-mono font-bold tracking-tight ${
+                          depth === 0 ? 'text-base' : 'text-[15px]'
+                        }`}
+                      >
+                        {k}
+                      </span>
+                      <span
+                        className="text-[11px] m-mono px-2 py-0.5 rounded-full m-tile"
+                        style={{ color: 'var(--muted)' }}
+                      >
+                        {childCount} 项
+                      </span>
+                    </div>
+                    {cmt && (
+                      <div className="pl-6">
+                        <CommentText text={cmt} />
+                      </div>
+                    )}
+                  </button>
+                </div>
+
+                {!collapsed && (
+                  <div
+                    className={
+                      depth === 0
+                        ? 'pt-2 border-t space-y-5'
+                        : 'ml-2 pl-5 border-l-2 space-y-5'
+                    }
+                    style={{ borderColor: 'var(--border)' }}
+                  >
+                    {renderSectionEntries(val, path, depth + 1)}
+                  </div>
+                )}
+              </div>
+            );
+          }
+
+          // 叶子字段：清晰上下阅读流（键名 + 类型角标 -> 中文注释 -> 宽敞输入框），无需眼球左右长距离跳读
+          const typeLabel =
+            kind === 'integer'
+              ? 'int'
+              : kind === 'float'
+                ? 'float'
+                : kind === 'boolean'
+                  ? 'bool'
+                  : kind === 'array'
+                    ? `list (${Array.isArray(val) ? val.length : 0})`
+                    : '';
+
+          return (
+            <div
+              key={path}
+              id={`cfg-sec-${path}`}
+              data-yaml-path={path}
+              className={
+                depth === 0
+                  ? 'm-card p-5 space-y-2.5'
+                  : 'pb-4 border-b last:border-b-0 last:pb-0 space-y-2'
+              }
+              style={{
+                borderColor: isHl ? 'var(--solid)' : 'var(--border)',
+                ...(isHl
+                  ? {
+                      background: 'var(--tile)',
+                      padding: '12px 14px',
+                      borderRadius: '12px',
+                    }
+                  : {}),
+              }}
+            >
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="m-mono font-semibold text-[14px]">{k}</span>
+                {typeLabel && (
+                  <span
+                    className="text-[11px] m-mono px-1.5 py-0.5 rounded m-tile"
+                    style={{ color: 'var(--muted)' }}
+                  >
+                    {typeLabel}
+                  </span>
+                )}
+              </div>
+              {cmt && <CommentText text={cmt} />}
+              <div className="pt-0.5">{renderControl(val, path, k)}</div>
+            </div>
+          );
+        })}
+      </div>
     );
   };
 
@@ -639,253 +807,309 @@ export const ConfigCenterPage: React.FC = () => {
   const errCount = Object.keys(validationErrors).length;
 
   return (
-    <div className="p-4 sm:p-6 max-w-[1480px] mx-auto space-y-4">
-      {/* Global Cross-File Search Bar */}
-      <div className="m-card p-4 space-y-3 text-xs">
-        <div className="flex flex-col sm:flex-row gap-2">
-          <div className="relative flex-1">
-            <Search
-              className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2"
-              style={{ color: 'var(--muted)' }}
-            />
-            <input
-              value={globalQuery}
-              onChange={(e) => setGlobalQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleGlobalSearch();
-              }}
-              placeholder="跨所有 YAML 配置文件全文搜索（同时匹配键名、中文注释、当前值）…"
-              className="w-full m-input pl-9 pr-3 py-2"
-            />
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
+    <div className="p-4 sm:p-6 max-w-5xl mx-auto space-y-4">
+      {/* Sticky Top Control Bar (Dropdown File Switcher + Search + Save — 100% width for editing!) */}
+      <div
+        className="sticky top-2 z-20 m-card p-3 sm:p-3.5 space-y-3"
+        style={{ backdropFilter: 'blur(14px)' }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Left: Searchable Dropdown File Switcher */}
+          <div className="relative flex-1 min-w-[240px] max-w-md" ref={dropdownRef}>
             <button
               type="button"
-              disabled={searchingGlobal}
-              onClick={handleGlobalSearch}
-              className="m-btn px-4 py-2 font-medium"
+              onClick={() => setDropdownOpen((o) => !o)}
+              className="w-full m-input px-3.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer"
             >
-              {searchingGlobal ? '搜索中…' : '全局搜索'}
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText className="w-4 h-4 shrink-0" style={{ color: 'var(--muted)' }} />
+                <span className="text-sm font-semibold truncate">
+                  {currentFile || '选择配置文件…'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="text-[11px] m-mono" style={{ color: 'var(--muted)' }}>
+                  {files.length} 个
+                </span>
+                <ChevronDown
+                  className="w-4 h-4 transition-transform"
+                  style={{
+                    color: 'var(--muted)',
+                    transform: dropdownOpen ? 'rotate(180deg)' : undefined,
+                  }}
+                />
+              </div>
             </button>
+
+            {dropdownOpen && (
+              <div
+                className="absolute left-0 right-0 mt-1.5 m-card p-2 shadow-xl z-30 space-y-2"
+                style={{ boxShadow: 'var(--shadow-lg)' }}
+              >
+                <div className="relative">
+                  <Search
+                    className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2"
+                    style={{ color: 'var(--muted)' }}
+                  />
+                  <input
+                    autoFocus
+                    value={fileFilter}
+                    onChange={(e) => setFileFilter(e.target.value)}
+                    placeholder="输入关键词快速筛选配置文件…"
+                    className="w-full m-input pl-8 pr-3 py-1.5 text-xs"
+                  />
+                </div>
+                <div className="max-h-72 overflow-y-auto space-y-0.5 text-xs">
+                  {filteredFiles.length === 0 ? (
+                    <div className="py-6 text-center" style={{ color: 'var(--muted)' }}>
+                      无匹配配置文件
+                    </div>
+                  ) : (
+                    filteredFiles.map((f) => {
+                      const active = f === currentFile;
+                      return (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => selectFile(f)}
+                          className="w-full text-left px-3 py-2 rounded-lg flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                          style={{
+                            background: active ? 'var(--solid)' : 'transparent',
+                            color: active ? 'var(--solid-fg)' : 'var(--ink)',
+                          }}
+                        >
+                          <span className="truncate font-medium">{f}</span>
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Right: Mode Toggle + Global Search + Backup + Save */}
+          <div className="flex items-center gap-2 flex-wrap text-xs">
+            <div className="m-tile p-0.5 flex">
+              <button
+                type="button"
+                onClick={() => setViewMode('form')}
+                className={`${viewMode === 'form' ? 'm-btn' : ''} px-3 py-1.5 rounded-full inline-flex items-center gap-1 cursor-pointer`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>表单</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('raw')}
+                className={`${viewMode === 'raw' ? 'm-btn' : ''} px-3 py-1.5 rounded-full inline-flex items-center gap-1 cursor-pointer`}
+              >
+                <Code2 className="w-3.5 h-3.5" />
+                <span>源码</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSearchOpen((v) => !v)}
+              className={`${searchOpen ? 'm-btn' : 'm-btn-ghost'} px-3 py-1.5 inline-flex items-center gap-1`}
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>全局搜索</span>
+            </button>
+
             <button
               type="button"
               onClick={handleExportZip}
-              className="m-btn-ghost px-3 py-2 inline-flex items-center gap-1"
+              className="m-btn-ghost px-2.5 py-1.5 inline-flex items-center gap-1"
+              title="导出全部 YAML 配置备份"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>导出配置包</span>
+              <span className="hidden sm:inline">导出</span>
             </button>
             <input ref={importRef} type="file" accept=".zip" onChange={handleImportZip} className="hidden" />
             <button
               type="button"
               onClick={() => importRef.current?.click()}
-              className="m-btn-ghost px-3 py-2 inline-flex items-center gap-1"
+              className="m-btn-ghost px-2.5 py-1.5 inline-flex items-center gap-1"
+              title="导入 YAML 配置压缩包"
             >
               <Upload className="w-3.5 h-3.5" />
-              <span>导入配置包</span>
+              <span className="hidden sm:inline">导入</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={saving || loading || (viewMode === 'form' && errCount > 0)}
+              onClick={handleSave}
+              className="m-btn px-4 py-1.5 font-semibold inline-flex items-center gap-1.5"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{saving ? '保存中…' : '保存配置'}</span>
             </button>
           </div>
         </div>
 
-        {globalHits.length > 0 && (
-          <div className="m-tile p-2.5 max-h-52 overflow-y-auto space-y-1.5">
-            <div className="flex justify-between items-center px-1" style={{ color: 'var(--muted)' }}>
-              <span>共命中 {globalHits.length} 项配置，点击直达编辑并高亮定位</span>
-              <button type="button" onClick={() => setGlobalHits([])} className="cursor-pointer hover:underline">
-                收起
+        {/* Expandable Global Cross-File Search Panel */}
+        {searchOpen && (
+          <div className="pt-2.5 border-t space-y-2.5 text-xs" style={{ borderColor: 'var(--border)' }}>
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <Search
+                  className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2"
+                  style={{ color: 'var(--muted)' }}
+                />
+                <input
+                  autoFocus
+                  value={globalQuery}
+                  onChange={(e) => setGlobalQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleGlobalSearch();
+                  }}
+                  placeholder="跨全部 YAML 搜索（同时匹配键名、中文注释、当前值）…"
+                  className="w-full m-input pl-9 pr-3 py-2"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={searchingGlobal}
+                onClick={handleGlobalSearch}
+                className="m-btn px-4 py-2 font-medium shrink-0"
+              >
+                {searchingGlobal ? '搜索中…' : '搜索'}
               </button>
             </div>
-            {globalHits.map((h, i) => (
+
+            {globalHits.length > 0 && (
+              <div className="m-tile p-2 max-h-56 overflow-y-auto space-y-1">
+                <div className="flex justify-between items-center px-2 py-1" style={{ color: 'var(--muted)' }}>
+                  <span>命中 {globalHits.length} 项，点击直达定位</span>
+                  <button
+                    type="button"
+                    onClick={() => setGlobalHits([])}
+                    className="cursor-pointer hover:underline"
+                  >
+                    清空结果
+                  </button>
+                </div>
+                {globalHits.map((h, i) => (
+                  <button
+                    key={`${h.file}-${h.path}-${i}`}
+                    type="button"
+                    onClick={() => {
+                      setViewMode('form');
+                      setCurrentFile(h.file);
+                      setHighlightPath(h.path);
+                      setSearchParams({ file: h.file, path: h.path });
+                      setSearchOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-[var(--card)] flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="m-mono font-semibold truncate">
+                        {h.file} → {h.path}
+                      </div>
+                      {h.comment && (
+                        <div className="text-[11px] truncate" style={{ color: 'var(--muted)' }}>
+                          {h.comment}
+                        </div>
+                      )}
+                    </div>
+                    <span className="m-mono text-[11px] px-2 py-0.5 rounded m-card max-w-[160px] truncate shrink-0">
+                      {String(h.value)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Quick Section Anchor Pills for Long Configs */}
+        {viewMode === 'form' && !loading && rootKeys.length > 1 && (
+          <div
+            className="flex items-center gap-1.5 overflow-x-auto pt-2 border-t text-xs"
+            style={{ borderColor: 'var(--border)' }}
+          >
+            <span className="shrink-0 mr-1" style={{ color: 'var(--muted)' }}>
+              分组跳转：
+            </span>
+            {rootKeys.map((k) => (
               <button
-                key={`${h.file}-${h.path}-${i}`}
+                key={k}
                 type="button"
                 onClick={() => {
-                  setViewMode('form');
-                  setCurrentFile(h.file);
-                  setHighlightPath(h.path);
-                  setSearchParams({ file: h.file, path: h.path });
+                  const el = document.getElementById(`cfg-sec-${k}`);
+                  el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }}
-                className="w-full text-left px-3 py-2 rounded-lg hover:bg-[var(--card)] flex items-center justify-between gap-2 cursor-pointer"
+                className="m-tile px-2.5 py-1 m-mono hover:border-[var(--border-hi)] shrink-0 cursor-pointer"
               >
-                <div className="min-w-0">
-                  <div className="m-mono font-semibold truncate">
-                    {h.file} → {h.path}
-                  </div>
-                  {h.comment && (
-                    <div className="text-[11px] truncate" style={{ color: 'var(--muted)' }}>
-                      {h.comment}
-                    </div>
-                  )}
-                </div>
-                <span className="m-mono text-[11px] px-2 py-0.5 rounded m-card max-w-[160px] truncate shrink-0">
-                  {String(h.value)}
-                </span>
+                {k}
               </button>
             ))}
           </div>
         )}
       </div>
 
-      {/* Main Two-Pane Config Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left: Independent YAML File Switcher */}
-        <aside className="m-card p-3.5 lg:col-span-3 flex flex-col gap-3 max-h-[calc(100vh-195px)]">
-          <div className="text-xs font-semibold px-1">配置文件列表 ({files.length})</div>
-          <input
-            value={fileFilter}
-            onChange={(e) => setFileFilter(e.target.value)}
-            placeholder="过滤文件名…"
-            className="w-full m-input px-3 py-1.5 text-xs"
+      {/* Validation Error Banner */}
+      {viewMode === 'form' && errCount > 0 && (
+        <div
+          className="px-4 py-3 rounded-2xl text-xs flex items-center gap-2 border"
+          style={{ background: 'var(--err-soft)', borderColor: 'var(--err)', color: 'var(--err)' }}
+        >
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>当前有 {errCount} 项数据类型校验未通过，修正红框字段后方可安全保存。</span>
+        </div>
+      )}
+
+      {/* Spacious Full-Width Config Editor Canvas */}
+      {loading ? (
+        <div className="m-card py-20 text-center text-sm" style={{ color: 'var(--muted)' }}>
+          正在读取 {currentFile}…
+        </div>
+      ) : viewMode === 'raw' ? (
+        <div className="m-card p-5 space-y-2.5">
+          <div className="text-xs" style={{ color: 'var(--muted)' }}>
+            源码模式支持直接编辑原始 YAML（提交保存前由后端执行语法校验，避免写坏配置）
+          </div>
+          <textarea
+            value={rawYamlText}
+            onChange={(e) => setRawYamlText(e.target.value)}
+            spellCheck={false}
+            rows={26}
+            className="w-full m-input p-4 m-mono text-[13px] leading-relaxed"
           />
-          <div className="flex-1 overflow-y-auto space-y-1 text-xs">
-            {filteredFiles.map((f) => {
-              const act = f === currentFile;
-              return (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => {
-                    setCurrentFile(f);
-                    setHighlightPath('');
-                    setSearchParams({ file: f });
-                  }}
-                  className="w-full text-left px-3 py-2 rounded-xl transition-colors cursor-pointer truncate"
-                  style={{
-                    background: act ? 'var(--solid)' : 'transparent',
-                    color: act ? 'var(--solid-fg)' : 'var(--ink)',
-                    fontWeight: act ? 600 : 400,
-                  }}
-                  title={f}
-                >
-                  {f}
-                </button>
-              );
-            })}
-          </div>
-        </aside>
+        </div>
+      ) : yamlObj && rootKeys.length > 0 ? (
+        renderSectionEntries(yamlObj, '', 0)
+      ) : (
+        <div className="m-card py-16 text-center text-sm" style={{ color: 'var(--muted)' }}>
+          当前配置文件为空或尚未加载
+        </div>
+      )}
 
-        {/* Right: Recursive Nested Form + Raw YAML Editor */}
-        <section className="m-card p-5 lg:col-span-9 flex flex-col gap-4 min-w-0">
-          <div
-            className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b"
-            style={{ borderColor: 'var(--border)' }}
-          >
-            <div className="min-w-0">
-              <div className="text-sm font-bold m-mono truncate">{currentFile || '请选择配置文件'}</div>
-              <div className="text-xs" style={{ color: 'var(--muted)' }}>
-                支持任意深度嵌套结构、中文行尾注释保留、int / float / bool / array 类型校验
-              </div>
-            </div>
-            <div className="flex items-center gap-2 text-xs shrink-0">
-              <div className="m-tile p-0.5 flex">
-                <button
-                  type="button"
-                  onClick={() => setViewMode('form')}
-                  className={`${viewMode === 'form' ? 'm-btn' : ''} px-2.5 py-1 rounded-full inline-flex items-center gap-1 cursor-pointer`}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>结构化表单</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode('raw')}
-                  className={`${viewMode === 'raw' ? 'm-btn' : ''} px-2.5 py-1 rounded-full inline-flex items-center gap-1 cursor-pointer`}
-                >
-                  <Code2 className="w-3.5 h-3.5" />
-                  <span>YAML 源码</span>
-                </button>
-              </div>
-              <button
-                type="button"
-                disabled={saving || loading || (viewMode === 'form' && errCount > 0)}
-                onClick={handleSave}
-                className="m-btn px-4 py-1.5 font-medium inline-flex items-center gap-1.5"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>{saving ? '保存中…' : '保存文件'}</span>
-              </button>
-            </div>
-          </div>
-
-          {viewMode === 'form' && errCount > 0 && (
-            <div
-              className="rounded-xl px-3.5 py-2.5 text-xs flex items-center gap-2 border"
-              style={{ background: 'var(--err-soft)', borderColor: 'var(--err)', color: 'var(--err)' }}
-            >
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>当前有 {errCount} 项数据类型校验未通过，修正红框字段后方可安全保存。</span>
-            </div>
-          )}
-
-          {loading ? (
-            <div className="py-16 text-center text-xs" style={{ color: 'var(--muted)' }}>
-              正在解析 YAML 结构及注释…
-            </div>
-          ) : viewMode === 'form' ? (
-            <div className="space-y-3 max-h-[calc(100vh-310px)] overflow-y-auto pr-1">
-              {rootKeys.map((k) => {
-                const v = yamlObj[k];
-                const cmt = comments[k];
-                const isHl = highlightPath === k;
-                const isComplex = typeof v === 'object' && v !== null;
-                return (
-                  <div
-                    key={k}
-                    data-yaml-path={k}
-                    className={`rounded-2xl p-4 border ${
-                      isComplex ? 'space-y-3' : 'flex flex-col sm:flex-row sm:items-center justify-between gap-3'
-                    }`}
-                    style={{
-                      background: 'var(--tile)',
-                      borderColor: isHl ? 'var(--solid)' : 'var(--border)',
-                    }}
-                  >
-                    <div className="space-y-0.5 min-w-0">
-                      <div className="m-mono font-bold text-xs">{k}</div>
-                      {cmt && (
-                        <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                          {cmt}
-                        </div>
-                      )}
-                    </div>
-                    <div className={isComplex ? 'w-full' : 'sm:min-w-[260px] flex sm:justify-end'}>
-                      {renderValueEditor(v, k, k, 1)}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <textarea
-              value={rawYamlText}
-              onChange={(e) => setRawYamlText(e.target.value)}
-              spellCheck={false}
-              className="w-full h-[calc(100vh-320px)] min-h-[420px] m-input p-4 text-xs m-mono leading-relaxed"
-            />
-          )}
-        </section>
-      </div>
-
-      {/* Batch Add Array Lines Modal */}
+      {/* Batch Add Array Modal */}
       {batchPath && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
           style={{ background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(4px)' }}
           onClick={() => setBatchPath(null)}
         >
-          <div className="w-full max-w-md m-card p-5 space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+          <div className="w-full max-w-md m-card p-5 space-y-3.5 text-xs" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
-              <span className="font-semibold m-mono">按行批量添加 · {batchPath}</span>
+              <span className="font-semibold text-sm m-mono">批量添加 · {batchPath}</span>
               <button type="button" onClick={() => setBatchPath(null)} className="cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
+            <p style={{ color: 'var(--muted)' }}>每行输入一项，自动按原数组元素类型校验后追加。</p>
             <textarea
               rows={7}
               value={batchText}
               onChange={(e) => setBatchText(e.target.value)}
-              placeholder="每行输入一个元素（数值型数组会自动执行严格数字校验）…"
-              className="w-full m-input p-3 m-mono"
+              placeholder={'第一项\n第二项\n第三项'}
+              className="w-full m-input p-3 m-mono text-xs"
             />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setBatchPath(null)} className="m-btn-ghost px-4 py-1.5">

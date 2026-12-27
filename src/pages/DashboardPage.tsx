@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowUpRight, RefreshCw, Activity, HardDrive, Cpu, MemoryStick } from 'lucide-react';
 import { api, authUrl } from '@/lib/api';
 import { useAppStore } from '@/store/useAppStore';
-import { SpectralRibbonCanvas } from '@/components/CanvasEffects';
 
 function formatBytes(b: number): string {
   if (!b || b <= 0) return '0 B';
@@ -31,7 +30,7 @@ function buildSmoothPath(points: { x: number; y: number }[]): string {
 }
 
 export const DashboardPage: React.FC = () => {
-  const { theme, pushToast } = useAppStore();
+  const { pushToast } = useAppStore();
   const navigate = useNavigate();
 
   const [proto, setProto] = useState<any>(null);
@@ -172,23 +171,8 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <div className="p-4 sm:p-6 max-w-[1440px] mx-auto space-y-5">
-      {/* Top Unified Command Strip with Restrained Spectral Glitch Right-Edge Accent */}
-      <section
-        className="relative overflow-hidden rounded-[20px] border"
-        style={{ borderColor: 'var(--border)', boxShadow: 'var(--shadow)' }}
-      >
-        <SpectralRibbonCanvas
-          theme={theme}
-          strength={0.72}
-          erodeEdge="right"
-          className="absolute inset-0 w-full h-full opacity-75"
-        />
-        <div
-          className="relative z-10 p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-center"
-          style={{
-            background: 'linear-gradient(90deg, var(--card) 0%, var(--card) 62%, transparent 100%)',
-          }}
-        >
+      {/* Top Unified Command Strip (Frosted Glass over Full-Site Ambient Backdrop) */}
+      <section className="m-card p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
           {/* Dynamic Protocol Telemetry */}
           <div className="md:col-span-4 space-y-1 md:border-r md:pr-4" style={{ borderColor: 'var(--border)' }}>
             <div className="text-xs flex items-center justify-between" style={{ color: 'var(--muted)' }}>
@@ -284,7 +268,6 @@ export const DashboardPage: React.FC = () => {
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
           </div>
-        </div>
       </section>
 
       {/* 4 Core Monochrome Telemetry KPI Cards */}

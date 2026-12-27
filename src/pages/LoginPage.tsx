@@ -4,16 +4,15 @@ import { sha3_256 } from 'js-sha3';
 import { ArrowUpRight, Lock, User, Moon, Sun, ExternalLink } from 'lucide-react';
 import { api, setAuthToken } from '@/lib/api';
 import { useAppStore } from '@/store/useAppStore';
-import { AsciiSharkCanvas, SpectralRibbonCanvas, GlitchSweepOverlay } from '@/components/CanvasEffects';
+import { GlobalAmbientBackdrop, GlitchSweepOverlay } from '@/components/CanvasEffects';
 import { ToastHost } from '@/components/ToastHost';
 
 export const LoginPage: React.FC = () => {
-  const { theme, toggleTheme, glitchPulse, setAuth, pushToast } = useAppStore();
+  const { theme, toggleTheme, backdrop, setBackdrop, glitchPulse, setAuth, pushToast } = useAppStore();
   const navigate = useNavigate();
   const [account, setAccount] = useState('');
   const [password, setPassword] = useState('');
   const [autoLogin, setAutoLogin] = useState(true);
-  const [bgKind, setBgKind] = useState<'shark' | 'spectral'>('shark');
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -26,8 +25,9 @@ export const LoginPage: React.FC = () => {
         if (res.auth_token) {
           setAuthToken(res.auth_token);
           const profile = await api.getProfile();
-          setAuth(true, profile.account || savedAccount);
-          navigate('/dashboard', { replace: true });
+          const mustChange = Boolean(res.must_change_password || profile.must_change_password);
+          setAuth(true, profile.account || savedAccount, mustChange);
+          navigate(mustChange ? '/security-setup' : '/dashboard', { replace: true });
         } else {
           localStorage.removeItem('saved_account');
           localStorage.removeItem('saved_password');
@@ -62,9 +62,15 @@ export const LoginPage: React.FC = () => {
         localStorage.removeItem('saved_password');
       }
       const profile = await api.getProfile();
-      setAuth(true, profile.account || account.trim());
-      pushToast('登录成功', 'success');
-      navigate('/dashboard', { replace: true });
+      const mustChange = Boolean(res.must_change_password || profile.must_change_password);
+      setAuth(true, profile.account || account.trim(), mustChange);
+      if (mustChange) {
+        pushToast('检测到当前使用默认密码，请先修改登录凭据', 'info');
+        navigate('/security-setup', { replace: true });
+      } else {
+        pushToast('登录成功', 'success');
+        navigate('/dashboard', { replace: true });
+      }
     } catch (err: any) {
       pushToast(err.message || '登录失败', 'error');
     } finally {
@@ -73,22 +79,8 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div
-      className={`relative min-h-screen w-full flex flex-col justify-between overflow-hidden ${
-        bgKind === 'shark' ? 'm-microgrid' : ''
-      }`}
-      style={{ background: 'var(--bg)' }}
-    >
-      {bgKind === 'shark' ? (
-        <AsciiSharkCanvas theme={theme} className="absolute inset-0 w-full h-full" />
-      ) : (
-        <SpectralRibbonCanvas
-          theme={theme}
-          strength={0.95}
-          erodeEdge="right"
-          className="absolute inset-0 w-full h-full"
-        />
-      )}
+    <div className="relative min-h-screen w-full flex flex-col justify-between overflow-hidden">
+      <GlobalAmbientBackdrop backdrop={backdrop} theme={theme} />
 
       {/* Top Minimal Controls */}
       <div className="relative z-10 px-6 py-4 flex items-center justify-between text-xs">
@@ -103,20 +95,22 @@ export const LoginPage: React.FC = () => {
         </div>
         <div className="flex items-center gap-2">
           <div className="m-card p-1 flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setBgKind('shark')}
-              className={`${bgKind === 'shark' ? 'm-btn' : 'm-btn-ghost border-0'} px-2.5 py-1`}
-            >
-              ASCII 游鲨
-            </button>
-            <button
-              type="button"
-              onClick={() => setBgKind('spectral')}
-              className={`${bgKind === 'spectral' ? 'm-btn' : 'm-btn-ghost border-0'} px-2.5 py-1`}
-            >
-              光谱流光
-            </button>
+            {(
+              [
+                ['jellyfish', 'ASCII 水母'],
+                ['clean', '纯净'],
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setBackdrop(k)}
+                className={`${backdrop === k ? 'm-btn' : ''} px-2.5 py-1 rounded-full cursor-pointer transition-colors`}
+                style={backdrop === k ? undefined : { background: 'transparent', color: 'var(--muted)' }}
+              >
+                {lbl}
+              </button>
+            ))}
           </div>
           <button
             type="button"
@@ -129,15 +123,9 @@ export const LoginPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Centered Login Card with Soft Radial Veil */}
+      {/* Centered Login Card */}
       <div className="relative z-10 my-auto px-4 py-8 flex justify-center">
-        <div
-          className="w-full max-w-md p-6 rounded-3xl"
-          style={{
-            background: 'radial-gradient(ellipse at center, var(--veil) 42%, transparent 82%)',
-          }}
-        >
-          <div className="m-card p-6 sm:p-7 space-y-5" style={{ backdropFilter: 'blur(14px)' }}>
+        <div className="w-full max-w-md m-card p-6 sm:p-7 space-y-5">
             <div className="space-y-1">
               <h1 className="text-xl font-semibold tracking-tight">登录 Eridanus</h1>
               <p className="text-xs" style={{ color: 'var(--muted)' }}>
@@ -206,7 +194,6 @@ export const LoginPage: React.FC = () => {
                 <ArrowUpRight className="w-4 h-4" />
               </button>
             </form>
-          </div>
         </div>
       </div>
 

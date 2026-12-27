@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { useAppStore } from '@/store/useAppStore';
 import { AppLayout } from '@/components/AppLayout';
 import { LoginPage } from '@/pages/LoginPage';
+import { SecuritySetupPage } from '@/pages/SecuritySetupPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { MasterChatPage } from '@/pages/MasterChatPage';
 import { WebQQPage } from '@/pages/WebQQPage';
@@ -23,13 +24,16 @@ import { MenuEditorPage } from '@/pages/MenuEditorPage';
 import { OpsPage } from '@/pages/OpsPage';
 import { AboutPage } from '@/pages/AboutPage';
 
-const AuthGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { authenticated, authChecked, setAuth } = useAppStore();
+const AuthGuard: React.FC<{ children: React.ReactNode; allowSecuritySetup?: boolean }> = ({
+  children,
+  allowSecuritySetup = false,
+}) => {
+  const { authenticated, authChecked, mustChangePassword, setAuth } = useAppStore();
   const navigate = useNavigate();
 
   useEffect(() => {
     const onUnauthorized = () => {
-      setAuth(false, '');
+      setAuth(false, '', false);
       navigate('/login', { replace: true });
     };
     window.addEventListener('eridanus:unauthorized', onUnauthorized);
@@ -38,14 +42,15 @@ const AuthGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       api
         .getProfile()
         .then((res) => {
-          if (res?.account) setAuth(true, res.account);
-          else {
-            setAuth(false, '');
+          if (res?.account) {
+            setAuth(true, res.account, Boolean(res.must_change_password));
+          } else {
+            setAuth(false, '', false);
             navigate('/login', { replace: true });
           }
         })
         .catch(() => {
-          setAuth(false, '');
+          setAuth(false, '', false);
           navigate('/login', { replace: true });
         });
     }
@@ -55,12 +60,21 @@ const AuthGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
   if (!authChecked) {
     return (
-      <div className="h-screen w-full flex items-center justify-center text-xs m-mono" style={{ color: 'var(--muted)' }}>
+      <div
+        className="h-screen w-full flex items-center justify-center text-xs m-mono"
+        style={{ color: 'var(--muted)' }}
+      >
         正在校验会话…
       </div>
     );
   }
   if (!authenticated) return <Navigate to="/login" replace />;
+  if (mustChangePassword && !allowSecuritySetup) {
+    return <Navigate to="/security-setup" replace />;
+  }
+  if (!mustChangePassword && allowSecuritySetup) {
+    return <Navigate to="/dashboard" replace />;
+  }
   return <>{children}</>;
 };
 
@@ -70,6 +84,14 @@ export const App: React.FC = () => {
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/user/login" element={<Navigate to="/login" replace />} />
+        <Route
+          path="/security-setup"
+          element={
+            <AuthGuard allowSecuritySetup>
+              <SecuritySetupPage />
+            </AuthGuard>
+          }
+        />
 
         <Route
           path="/"

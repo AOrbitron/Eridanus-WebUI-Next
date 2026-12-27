@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Search,
@@ -105,7 +105,18 @@ export const WebQQPage: React.FC = () => {
   const [lightboxImg, setLightboxImg] = useState('');
 
   const imgInputRef = useRef<HTMLInputElement>(null);
+  const scrollAreaRef = useRef<HTMLDivElement>(null);
+  const skipNextAutoScrollRef = useRef(false);
   const endRef = useRef<HTMLDivElement>(null);
+
+  const scrollToBottom = () => {
+    const el = scrollAreaRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      endRef.current?.scrollIntoView({ behavior: 'auto' });
+    }
+  };
 
   useEffect(() => {
     activePeerRef.current = activePeer;
@@ -222,6 +233,8 @@ export const WebQQPage: React.FC = () => {
     if (!activePeer || !messages.length) return;
     const oldestTs = messages[0]?.timestamp;
     if (!oldestTs) return;
+    const el = scrollAreaRef.current;
+    const prevHeight = el?.scrollHeight || 0;
     try {
       const res = await api.getWebQQMessages(activePeer.peer_type, activePeer.peer_id, {
         limit: 50,
@@ -232,7 +245,13 @@ export const WebQQPage: React.FC = () => {
         pushToast('本地缓存已到最早一条，可点击右上角拉取云端历史', 'info');
         return;
       }
+      skipNextAutoScrollRef.current = true;
       setMessages((prev) => [...older, ...prev]);
+      window.requestAnimationFrame(() => {
+        if (el) {
+          el.scrollTop = el.scrollHeight - prevHeight;
+        }
+      });
     } catch (e: any) {
       pushToast(e.message || '加载更早缓存失败', 'error');
     }
@@ -258,9 +277,22 @@ export const WebQQPage: React.FC = () => {
     }
   }, [activePeer?.peer_type, activePeer?.peer_id]);
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'auto' });
-  }, [messages.length, activePeer?.peer_id]);
+  useLayoutEffect(() => {
+    if (loadingMsgs) return;
+    if (skipNextAutoScrollRef.current) {
+      skipNextAutoScrollRef.current = false;
+      return;
+    }
+    scrollToBottom();
+    const raf = window.requestAnimationFrame(scrollToBottom);
+    const t1 = window.setTimeout(scrollToBottom, 80);
+    const t2 = window.setTimeout(scrollToBottom, 260);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [messages, loadingMsgs, activePeer?.peer_type, activePeer?.peer_id]);
 
   const handleSend = async (extra?: { image_path?: string; mface_name?: string }) => {
     if (!activePeer) return;
@@ -656,7 +688,7 @@ export const WebQQPage: React.FC = () => {
             </div>
 
             {/* Messages Stream */}
-            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+            <div ref={scrollAreaRef} className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
               <div className="text-center">
                 <button
                   type="button"

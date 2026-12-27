@@ -87,7 +87,7 @@ async function req<T = any>(path: string, init: RequestInit = {}): Promise<T> {
 export const api = {
   // Auth & Profile
   login: (account: string, rawPassword: string, alreadyHashed = false) =>
-    req<{ message?: string; auth_token?: string; error?: string }>('/api/login', {
+    req<{ message?: string; auth_token?: string; must_change_password?: boolean; error?: string }>('/api/login', {
       method: 'POST',
       body: JSON.stringify({
         account,
@@ -95,7 +95,10 @@ export const api = {
       }),
     }),
   logout: () => req<{ message?: string; error?: string }>('/api/logout', { method: 'POST' }),
-  getProfile: () => req<{ account: string; error?: string }>('/api/profile'),
+  getProfile: () =>
+    req<{ account: string; must_change_password?: boolean; is_default_account?: boolean; error?: string }>(
+      '/api/profile',
+    ),
   updateProfile: (account: string, rawPassword: string) =>
     req<{ message?: string; error?: string }>('/api/profile', {
       method: 'POST',
@@ -334,7 +337,7 @@ export const api = {
   updateMenu: (menu: any) =>
     req<any>('/api/menu/update', { method: 'POST', body: JSON.stringify(menu) }),
 
-  // User Manager
+  // User Manager (Core Reply "我的信息" + 基础档案)
   getUserList: (params: Record<string, any>) => {
     const q = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
@@ -342,6 +345,35 @@ export const api = {
     });
     return req<any>(`/api/usermgr/userList?${q.toString()}`);
   },
+  getCoreUserList: (params: Record<string, any>) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') q.set(k, String(v));
+    });
+    return req<any>(`/api/usermgr/core_list?${q.toString()}`);
+  },
+  getUserProfileDetail: (user_id: number | string) =>
+    req<any>(`/api/usermgr/profile_detail?user_id=${encodeURIComponent(String(user_id))}`),
+  saveUserImpression: (user_id: number | string, content: string) =>
+    req<any>('/api/usermgr/impression/save', {
+      method: 'POST',
+      body: JSON.stringify({ user_id, content }),
+    }),
+  saveUserSlot: (user_id: number | string, slot_id: number, category: string, content: string) =>
+    req<any>('/api/usermgr/slot/save', {
+      method: 'POST',
+      body: JSON.stringify({ user_id, slot_id, category, content }),
+    }),
+  deleteUserSlot: (user_id: number | string, slot_id: number) =>
+    req<any>('/api/usermgr/slot/delete', {
+      method: 'POST',
+      body: JSON.stringify({ user_id, slot_id }),
+    }),
+  deleteUserRagFact: (id: number) =>
+    req<any>('/api/usermgr/rag_fact/delete', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
   addUser: (user: any) =>
     req<any>('/api/usermgr/addUser', { method: 'POST', body: JSON.stringify(user) }),
   modUser: (user: any) =>

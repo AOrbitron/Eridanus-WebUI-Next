@@ -13,7 +13,6 @@ import {
 } from 'lucide-react';
 import { api, authUrl, resolveMediaSrc, wsUrl } from '@/lib/api';
 import { useAppStore } from '@/store/useAppStore';
-import { AsciiSharkCanvas, SpectralRibbonCanvas } from '@/components/CanvasEffects';
 
 interface ChatMsg {
   role: 'start' | 'end';
@@ -113,7 +112,7 @@ const MusicCard: React.FC<{ data: any }> = ({ data }) => {
 };
 
 export const MasterChatPage: React.FC = () => {
-  const { theme, chatBackdrop, setChatBackdrop, pushToast } = useAppStore();
+  const { backdrop, setBackdrop, pushToast } = useAppStore();
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [connected, setConnected] = useState(false);
   const [isAt, setIsAt] = useState(true);
@@ -331,24 +330,7 @@ export const MasterChatPage: React.FC = () => {
   const isEmpty = messages.length === 0;
 
   return (
-    <div
-      className={`relative h-full w-full flex flex-col overflow-hidden ${
-        chatBackdrop !== 'spectral' ? 'm-microgrid' : ''
-      }`}
-    >
-      {/* Dynamic Art Backdrop */}
-      {chatBackdrop === 'shark' && (
-        <AsciiSharkCanvas theme={theme} className="absolute inset-0 w-full h-full" />
-      )}
-      {chatBackdrop === 'spectral' && (
-        <SpectralRibbonCanvas
-          theme={theme}
-          strength={0.9}
-          erodeEdge="bottom"
-          className="absolute inset-0 w-full h-full"
-        />
-      )}
-
+    <div className="relative h-full w-full flex flex-col overflow-hidden">
       {/* Top Floating Controls */}
       <div className="relative z-10 px-5 pt-3.5 flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2">
@@ -376,16 +358,16 @@ export const MasterChatPage: React.FC = () => {
         <div className="m-card p-1 flex items-center gap-1">
           {(
             [
-              ['shark', 'ASCII 游鲨'],
-              ['spectral', '光谱流光'],
-              ['clean', '纯净网格'],
+              ['jellyfish', 'ASCII 水母'],
+              ['clean', '纯净'],
             ] as const
           ).map(([k, lbl]) => (
             <button
               key={k}
               type="button"
-              onClick={() => setChatBackdrop(k)}
-              className={`${chatBackdrop === k ? 'm-btn' : 'm-btn-ghost border-0'} px-2.5 py-1`}
+              onClick={() => setBackdrop(k)}
+              className={`${backdrop === k ? 'm-btn' : ''} px-2.5 py-1 rounded-full cursor-pointer transition-colors`}
+              style={backdrop === k ? undefined : { background: 'transparent', color: 'var(--muted)' }}
             >
               {lbl}
             </button>

@@ -205,11 +205,20 @@ export const OpsPage: React.FC = () => {
             onChange={(e) => setSourceIdx(Number(e.target.value))}
             className="flex-1 m-input px-3 py-2 m-mono"
           >
-            {sources.map((s, i) => (
-              <option key={s} value={i}>
-                源 #{i + 1} · {s}
-              </option>
-            ))}
+            {sources.map((s, i) => {
+              const lower = s.toLowerCase();
+              const tag =
+                i === 0 && lower.startsWith('https://github.com/')
+                  ? '首选 · GitHub 官方源'
+                  : lower.includes('gitcode.com/')
+                    ? '次选 · GitCode 镜像源'
+                    : `镜像加速源 #${i + 1}`;
+              return (
+                <option key={s} value={i}>
+                  {tag} · {s}
+                </option>
+              );
+            })}
           </select>
           <label className="inline-flex items-center gap-2 shrink-0 cursor-pointer">
             <input

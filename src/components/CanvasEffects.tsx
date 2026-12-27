@@ -1,61 +1,148 @@
 import React, { useEffect, useRef } from 'react';
-import type { ThemeMode } from '@/store/useAppStore';
+import type { AmbientBackdrop, ThemeMode } from '@/store/useAppStore';
 
-const ASCII_CHARS = '018#@%&$*+=:-.';
+/* ============================================================================
+ * 1. Monochrome ASCII-Mosaic Jellyfish School (Boids Flocking + 2D Ocean Curl
+ *    Noise + Per-Visit Random Spawn + Multi-Scale Big/Medium/Baby Jellyfish)
+ * ============================================================================ */
 
-interface Shark {
+const JELLY_CHARS = ' .:-=+*#%@';
+
+interface Jellyfish {
   x: number;
   y: number;
+  vx: number;
+  vy: number;
   angle: number;
-  speed: number;
+  angVel: number;
+  baseSpeed: number;
   size: number;
+  depthAlpha: number;
+  pulseRate: number;
   phase: number;
+  indivSeed: number;
   tint: 'cool' | 'warm';
+  tentacleCount: number;
 }
 
-function evalSharkMask(lx: number, ly: number, wavePhase: number): number {
-  const tailFactor = Math.max(0, (0.35 - lx) / 1.35);
-  const bend = Math.sin(wavePhase - lx * 4.2) * 0.19 * tailFactor * tailFactor;
-  const y = ly - bend;
+/**
+ * Smooth multi-octave 2D ocean streamfunction ψ(x, y).
+ * Taking its curl (∂ψ/∂y, -∂ψ/∂x) yields a divergence-free ocean current field
+ * with organic meandering streams and zero artificial sinks/traps.
+ */
+function oceanStreamPotential(x: number, y: number): number {
+  return (
+    Math.sin(x * 1.15 + y * 0.45) * 0.5 +
+    Math.cos(x * 0.55 - y * 1.25 + 1.7) * 0.38 +
+    Math.sin(x * 1.95 - y * 1.6 + 3.1) * 0.18
+  );
+}
 
-  // Hammerhead cephalofoil
-  if (lx > 0.42 && lx < 0.66) {
-    const t = (lx - 0.54) / 0.11;
-    const headHalfW = 0.34 * Math.exp(-t * t * 1.4);
-    if (Math.abs(y) < headHalfW) return 0.95 - (Math.abs(y) / (headHalfW + 0.05)) * 0.35;
-  }
+function evalOceanCurlFlow(x: number, y: number, sec: number, seedOff: number): { fx: number; fy: number } {
+  const sx = x * 1.25 + seedOff * 0.37 + sec * 0.045;
+  const sy = y * 1.25 + seedOff * 0.61 - sec * 0.032;
+  const e = 0.05;
+  const dPsiDy = (oceanStreamPotential(sx, sy + e) - oceanStreamPotential(sx, sy - e)) / (2 * e);
+  const dPsiDx = (oceanStreamPotential(sx + e, sy) - oceanStreamPotential(sx - e, sy)) / (2 * e);
+  const mag = Math.hypot(dPsiDy, -dPsiDx) || 1;
+  return { fx: dPsiDy / mag, fy: -dPsiDx / mag };
+}
 
-  // Main fuselage
-  if (lx > -0.82 && lx < 0.56) {
-    const u = (lx + 0.82) / 1.38;
-    const bodyW = Math.sin(Math.pow(u, 0.72) * Math.PI) * 0.145 + (u > 0.7 ? 0.04 : 0);
-    if (Math.abs(y) < bodyW) return 0.9 - (Math.abs(y) / (bodyW + 0.02)) * 0.3;
-  }
+/**
+ * Evaluate jellyfish density [0..1] in local coordinates:
+ *   +ly = forward swimming direction (domed bell apex)
+ *   -ly = trailing oral arms & slender tentacles (curving smoothly with turnBend!)
+ */
+function evalJellyfishMask(
+  lx: number,
+  ly: number,
+  pulsePhase: number,
+  turnBend: number,
+  tentacleCount: number,
+): number {
+  const rawSin = 0.5 + 0.5 * Math.sin(pulsePhase);
+  const contract = Math.pow(rawSin, 2.0);
 
-  // Swept pectoral fins
-  if (lx > -0.06 && lx < 0.28) {
-    const finSpan = 0.36 * (1 - Math.abs(lx - 0.12) / 0.22);
-    const finSweep = Math.abs(y) - (0.08 + (0.24 - lx) * 0.85);
-    if (Math.abs(y) > 0.09 && Math.abs(y) < finSpan + 0.08 && Math.abs(finSweep) < 0.085) {
-      return 0.72;
+  // 1. Translucent Umbrella Bell Dome
+  const bellH = 0.44 + 0.055 * contract;
+  const bellW = 0.44 - 0.085 * contract;
+  if (ly >= -0.07 && ly <= bellH + 0.04) {
+    const ny = (ly + 0.04) / (bellH + 0.04);
+    if (ny >= 0 && ny <= 1.02) {
+      const rimScallop = Math.sin(lx * 22.0 + pulsePhase * 0.35) * 0.016 * (1 - ny);
+      const halfW = bellW * Math.pow(Math.max(0, 1 - Math.pow(ny, 1.85)), 0.52) + rimScallop;
+      const ax = Math.abs(lx);
+      if (ax < halfW) {
+        const edgeRatio = ax / Math.max(halfW, 0.001);
+        const wall = Math.pow(edgeRatio, 1.55) * 0.62;
+        const rim = Math.exp(-Math.pow((ny - 0.08) * 8.0, 2)) * 0.65;
+        const apex = Math.exp(-Math.pow((ny - 0.84) * 4.5, 2)) * 0.38;
+        const radial = Math.pow(0.5 + 0.5 * Math.cos(lx * 20.0), 6.0) * (0.24 + 0.32 * (1 - ny));
+        return Math.min(1, 0.22 + wall + rim + apex + radial);
+      }
     }
   }
 
-  // Crescent tail fin
-  if (lx > -1.06 && lx < -0.72) {
-    const tx = (-0.72 - lx) / 0.34;
-    const lobe = Math.abs(Math.abs(y) - tx * 0.26);
-    if (lobe < 0.075 && Math.abs(y) < 0.3) return 0.78;
+  // 2. Trailing Oral Arms & Slender Tentacles curving naturally along turning arc
+  if (ly < 0.02 && ly > -1.32) {
+    const dist = -ly;
+    const curveOffset = turnBend * dist * dist * 0.55;
+    let maxT = 0;
+
+    // Central frilled oral arms (only for medium/large jellyfish)
+    if (tentacleCount >= 4) {
+      for (let a = -1; a <= 1; a += 2) {
+        const len = 0.74;
+        if (dist < len) {
+          const prog = dist / len;
+          const sway =
+            curveOffset +
+            a * 0.06 * (1 - prog * 0.45) +
+            Math.sin(pulsePhase * 0.9 - dist * 5.6 + a * 0.9) * (0.05 + prog * 0.14);
+          const armW = (0.048 + 0.016 * Math.sin(dist * 24.0)) * (1 - prog * 0.72);
+          const d = Math.abs(lx - sway);
+          if (d < armW) {
+            const val = (1 - d / armW) * (1 - prog * 0.65) * 0.78;
+            if (val > maxT) maxT = val;
+          }
+        }
+      }
+    }
+
+    // Slender trailing tentacles distributed across bell rim
+    for (let i = 0; i < tentacleCount; i++) {
+      const frac = tentacleCount === 1 ? 0 : (i / (tentacleCount - 1)) * 2 - 1; // -1..+1
+      const anchor = frac * 0.31;
+      const len = 0.78 + (i % 2 === 0 ? 0.34 : 0.14);
+      if (dist >= len) continue;
+      const prog = dist / len;
+      const baseAnchor = anchor * (1 - 0.18 * contract) * (1 - prog * 0.22);
+      const sway =
+        curveOffset +
+        baseAnchor +
+        Math.sin(pulsePhase * 0.85 - dist * 4.8 + i * 1.25) * (0.04 + prog * 0.17) +
+        Math.cos(pulsePhase * 0.42 - dist * 2.2 + i * 0.7) * 0.028 * prog;
+      const tWidth = (tentacleCount <= 3 ? 0.062 : 0.032) * (1 - prog * 0.52);
+      const d = Math.abs(lx - sway);
+      if (d < tWidth) {
+        const val = (1 - d / tWidth) * (1 - prog * 0.64) * (tentacleCount <= 3 ? 0.78 : 0.74);
+        if (val > maxT) maxT = val;
+      }
+    }
+
+    return maxT;
   }
 
   return 0;
 }
 
-export const AsciiSharkCanvas: React.FC<{ theme: ThemeMode; className?: string }> = ({
-  theme,
-  className = '',
-}) => {
+export const AsciiJellyfishCanvas: React.FC<{
+  theme: ThemeMode;
+  className?: string;
+}> = ({ theme, className = '' }) => {
   const ref = useRef<HTMLCanvasElement>(null);
+  const themeRef = useRef<ThemeMode>(theme);
+  themeRef.current = theme;
 
   useEffect(() => {
     const canvas = ref.current;
@@ -64,11 +151,6 @@ export const AsciiSharkCanvas: React.FC<{ theme: ThemeMode; className?: string }
     if (!ctx) return;
 
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const sharks: Shark[] = [
-      { x: 0.72, y: 0.24, angle: 2.55, speed: 0.04, size: 1.05, phase: 0, tint: 'cool' },
-      { x: 0.26, y: 0.78, angle: -0.72, speed: 0.034, size: 0.92, phase: 2.1, tint: 'warm' },
-      { x: 0.14, y: 0.36, angle: 0.42, speed: 0.028, size: 0.76, phase: 4.3, tint: 'cool' },
-    ];
 
     const resize = () => {
       const parent = canvas.parentElement;
@@ -81,94 +163,311 @@ export const AsciiSharkCanvas: React.FC<{ theme: ThemeMode; className?: string }
     const ro = new ResizeObserver(resize);
     if (canvas.parentElement) ro.observe(canvas.parentElement);
 
+    // Multi-scale jellyfish specs: 2 large hero + 3 medium + 5 nimble baby jellyfish
+    const specs: Array<{
+      size: number;
+      depthAlpha: number;
+      baseSpeed: number;
+      pulseRate: number;
+      tint: 'cool' | 'warm';
+      tentacleCount: number;
+    }> = [
+      { size: 1.00, depthAlpha: 1.00, baseSpeed: 0.034, pulseRate: 1.32, tint: 'cool', tentacleCount: 6 },
+      { size: 0.88, depthAlpha: 0.94, baseSpeed: 0.031, pulseRate: 1.24, tint: 'warm', tentacleCount: 6 },
+      { size: 0.62, depthAlpha: 0.84, baseSpeed: 0.039, pulseRate: 1.56, tint: 'cool', tentacleCount: 4 },
+      { size: 0.56, depthAlpha: 0.80, baseSpeed: 0.037, pulseRate: 1.68, tint: 'warm', tentacleCount: 4 },
+      { size: 0.52, depthAlpha: 0.76, baseSpeed: 0.038, pulseRate: 1.62, tint: 'cool', tentacleCount: 4 },
+      { size: 0.34, depthAlpha: 0.68, baseSpeed: 0.045, pulseRate: 2.12, tint: 'cool', tentacleCount: 3 },
+      { size: 0.30, depthAlpha: 0.62, baseSpeed: 0.044, pulseRate: 2.28, tint: 'warm', tentacleCount: 3 },
+      { size: 0.32, depthAlpha: 0.64, baseSpeed: 0.042, pulseRate: 2.04, tint: 'cool', tentacleCount: 3 },
+      { size: 0.27, depthAlpha: 0.58, baseSpeed: 0.047, pulseRate: 2.42, tint: 'warm', tentacleCount: 3 },
+      { size: 0.29, depthAlpha: 0.60, baseSpeed: 0.044, pulseRate: 2.22, tint: 'cool', tentacleCount: 3 },
+    ];
+
+    // True per-visit randomness: fresh Poisson-disc well-spaced spawn + diverse headings + random ocean current seed
+    const initAspect = canvas.width / Math.max(canvas.height, 1);
+    const initInvAspect = canvas.height / Math.max(canvas.width, 1);
+    const globalFlowSeed = Math.random() * 600;
+    const jellies: Jellyfish[] = [];
+
+    for (const sp of specs) {
+      let bx = 0.5;
+      let by = 0.5;
+      let bestMinD = -1;
+      for (let k = 0; k < 28; k++) {
+        const cx = 0.14 + Math.random() * 0.72;
+        const cy = 0.16 + Math.random() * 0.68;
+        let md = 99;
+        for (const o of jellies) {
+          md = Math.min(md, Math.hypot((cx - o.x) * initAspect, cy - o.y));
+        }
+        if (md > bestMinD) {
+          bestMinD = md;
+          bx = cx;
+          by = cy;
+        }
+      }
+      // Random tangential/varied opening heading so they never rush the center on load
+      const away = Math.atan2(by - 0.5, (bx - 0.5) * initAspect);
+      const angle = away + (Math.random() < 0.5 ? 1 : -1) * (0.75 + Math.random() * 1.05);
+      const speedJitter = sp.baseSpeed * (0.9 + Math.random() * 0.2);
+
+      jellies.push({
+        x: bx,
+        y: by,
+        vx: Math.cos(angle) * speedJitter * initInvAspect,
+        vy: Math.sin(angle) * speedJitter,
+        angle,
+        angVel: 0,
+        baseSpeed: speedJitter,
+        size: sp.size,
+        depthAlpha: sp.depthAlpha,
+        pulseRate: sp.pulseRate * (0.92 + Math.random() * 0.16),
+        phase: Math.random() * Math.PI * 2,
+        indivSeed: globalFlowSeed + (Math.random() - 0.5) * 1.8,
+        tint: sp.tint,
+        tentacleCount: sp.tentacleCount,
+      });
+    }
+
     let raf = 0;
     let last = performance.now();
+    let lastDraw = 0;
+
     const draw = (now: number) => {
+      if (document.hidden) {
+        last = now;
+        raf = requestAnimationFrame(draw);
+        return;
+      }
+      if (now - lastDraw < 33 && lastDraw !== 0) {
+        raf = requestAnimationFrame(draw);
+        return;
+      }
+      lastDraw = now;
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       const sec = now * 0.001;
       const w = canvas.width;
       const h = canvas.height;
-      const dark = theme === 'dark';
+      const dark = themeRef.current === 'dark';
 
       ctx.clearRect(0, 0, w, h);
       const cell = 11;
       const cols = Math.ceil(w / cell);
       const rows = Math.ceil(h / cell);
-      ctx.font = "9px 'JetBrains Mono', Consolas, monospace";
+      ctx.font = "9.5px 'LXGW WenKai Mono', Consolas, monospace";
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
       if (!reduced) {
-        for (const sh of sharks) {
-          sh.angle += Math.sin(sec * 0.35 + sh.phase) * 0.0045;
-          sh.x += Math.cos(sh.angle) * sh.speed * dt;
-          sh.y += Math.sin(sh.angle) * sh.speed * dt;
-          if (sh.x < -0.22) sh.x = 1.22;
-          if (sh.x > 1.22) sh.x = -0.22;
-          if (sh.y < -0.22) sh.y = 1.22;
-          if (sh.y > 1.22) sh.y = -0.22;
+        const aspect = w / Math.max(h, 1);
+        const invAspect = h / Math.max(w, 1);
+
+        // Snapshot positions/angles so Boids forces evaluate symmetrically across all jellyfish
+        const snap = jellies.map((j) => ({
+          x: j.x,
+          y: j.y,
+          angle: j.angle,
+          size: j.size,
+        }));
+
+        for (let i = 0; i < jellies.length; i++) {
+          const jf = jellies[i];
+          const pulsePhase = sec * jf.pulseRate + jf.phase;
+          // Organic pulse-thrust surge followed by smooth buoyant coasting
+          const thrust = Math.pow(0.5 + 0.5 * Math.sin(pulsePhase - 0.45), 2.0);
+          const speed = jf.baseSpeed * (0.52 + 0.96 * thrust);
+
+          // 1. Divergence-free 2D ocean curl-noise current (unique every visit + slowly evolving)
+          const flow = evalOceanCurlFlow(jf.x * aspect, jf.y, sec, jf.indivSeed);
+          const fwdX = Math.cos(jf.angle);
+          const fwdY = Math.sin(jf.angle);
+
+          // 2. Reynolds Boids Flocking tailored for a loose organic jellyfish smack:
+          //    Separation (strong, prevents overlap) + Alignment (soft, natural peer drift) + Cohesion (very faint)
+          let sepX = 0;
+          let sepY = 0;
+          let aliX = 0;
+          let aliY = 0;
+          let aliW = 0;
+          let cohX = 0;
+          let cohY = 0;
+          let cohN = 0;
+          const sepRadius = 0.22 + jf.size * 0.14;
+          const flockRadius = 0.54;
+
+          for (let j = 0; j < snap.length; j++) {
+            if (i === j) continue;
+            const o = snap[j];
+            const dx = (jf.x - o.x) * aspect;
+            const dy = jf.y - o.y;
+            const d = Math.hypot(dx, dy);
+            if (d < 1e-5) continue;
+            if (d < sepRadius) {
+              const wSep = Math.pow(1 - d / sepRadius, 1.5);
+              sepX += (dx / d) * wSep;
+              sepY += (dy / d) * wSep;
+            } else if (d < flockRadius) {
+              const sim = 1 - Math.min(0.7, Math.abs(jf.size - o.size));
+              aliX += Math.cos(o.angle) * sim;
+              aliY += Math.sin(o.angle) * sim;
+              aliW += sim;
+              if (d > sepRadius * 1.35) {
+                cohX += -dx / d;
+                cohY += -dy / d;
+                cohN++;
+              }
+            }
+          }
+          if (aliW > 0) {
+            aliX /= aliW;
+            aliY /= aliW;
+          }
+          if (cohN > 0) {
+            cohX /= cohN;
+            cohY /= cohN;
+          }
+
+          // 3. Outward-aware soft boundary return current (graceful wide bank back inside, never vanishes)
+          let wallX = 0;
+          let wallY = 0;
+          const mX = 0.19;
+          const mY = 0.23;
+          if (jf.x < mX) {
+            const p = (mX - jf.x) / mX;
+            wallX += p * 3.0 + Math.max(0, -fwdX) * (1.8 + p * 4.0);
+          } else if (jf.x > 1 - mX) {
+            const p = (jf.x - (1 - mX)) / mX;
+            wallX -= p * 3.0 + Math.max(0, fwdX) * (1.8 + p * 4.0);
+          }
+          if (jf.y < mY) {
+            const p = (mY - jf.y) / mY;
+            wallY += p * 3.0 + Math.max(0, -fwdY) * (1.8 + p * 4.0);
+          } else if (jf.y > 1 - mY) {
+            const p = (jf.y - (1 - mY)) / mY;
+            wallY -= p * 3.0 + Math.max(0, fwdY) * (1.8 + p * 4.0);
+          }
+          const wallUrgency = Math.min(1, Math.hypot(wallX, wallY) * 0.45);
+          const interiorScale = 1 - wallUrgency * 0.9;
+
+          // 4. Blend forward persistence + ocean curl flow + Boids forces + soft wall return
+          const dirX =
+            fwdX * (0.6 * interiorScale) +
+            (flow.fx * 0.56 + sepX * 1.1 + aliX * 0.28 + cohX * 0.1) * interiorScale +
+            wallX;
+          const dirY =
+            fwdY * (0.6 * interiorScale) +
+            (flow.fy * 0.56 + sepY * 1.1 + aliY * 0.28 + cohY * 0.1) * interiorScale +
+            wallY;
+
+          const desiredAngle = Math.atan2(dirY, dirX);
+          let diff = Math.atan2(
+            Math.sin(desiredAngle - jf.angle),
+            Math.cos(desiredAngle - jf.angle),
+          );
+          // Near walls/corners, always bank toward open interior side (never turn into a corner)
+          if (Math.abs(diff) > 2.35) {
+            const cross = fwdX * (0.5 - jf.y) - fwdY * ((0.5 - jf.x) * aspect);
+            diff = (cross >= 0 ? 1 : -1) * Math.abs(diff);
+          }
+
+          // 5. Speed-coupled minimum turning radius prevents spinning in place
+          const minR = (0.14 + jf.size * 0.03) * (1 - wallUrgency * 0.35);
+          const maxAngVel = speed / minR;
+          const targetAngVel = Math.max(-maxAngVel, Math.min(maxAngVel, diff * 1.45));
+          jf.angVel += (targetAngVel - jf.angVel) * Math.min(1, dt * 4.2);
+          jf.angle += jf.angVel * dt;
+
+          // Aspect-correct motion so bell apex always aligns with true pixel trajectory
+          jf.vx += (Math.cos(jf.angle) * speed * invAspect - jf.vx) * Math.min(1, dt * 4.8);
+          jf.vy += (Math.sin(jf.angle) * speed - jf.vy) * Math.min(1, dt * 4.8);
+          jf.x += jf.vx * dt;
+          jf.y += jf.vy * dt;
+
+          // Safety clamp for extreme tab-sleep resume
+          if (jf.x < 0.03) jf.x = 0.03;
+          else if (jf.x > 0.97) jf.x = 0.97;
+          if (jf.y < 0.04) jf.y = 0.04;
+          else if (jf.y > 0.96) jf.y = 0.96;
         }
       }
 
-      const scaleUnit = Math.min(w, h) * 0.34;
-      const tickStep = Math.floor(sec * 5);
+      const scaleUnit = Math.min(w, h) * 0.30;
 
       for (let r = 0; r < rows; r++) {
         const py = r * cell + cell * 0.5;
         for (let c = 0; c < cols; c++) {
           const px = c * cell + cell * 0.5;
           let best = 0;
+          let bestAlpha = 0;
           let tint: 'cool' | 'warm' = 'cool';
-          for (const sh of sharks) {
-            const sx = sh.x * w;
-            const sy = sh.y * h;
-            const dx = px - sx;
-            const dy = py - sy;
-            const rad = scaleUnit * sh.size;
-            if (dx * dx + dy * dy > rad * rad * 1.45) continue;
-            const ca = Math.cos(-sh.angle);
-            const sa = Math.sin(-sh.angle);
-            const lx = (dx * ca - dy * sa) / rad;
-            const ly = (dx * sa + dy * ca) / rad;
-            const m = evalSharkMask(lx, ly, sec * 3.4 + sh.phase);
-            if (m > best) {
+
+          for (const jf of jellies) {
+            const jx = jf.x * w;
+            const jy = jf.y * h;
+            const dx = px - jx;
+            const dy = py - jy;
+            const rad = scaleUnit * jf.size;
+            if (dx * dx + dy * dy > rad * rad * 1.95) continue;
+
+            const fx = Math.cos(jf.angle);
+            const fy = Math.sin(jf.angle);
+            const ly = (dx * fx + dy * fy) / rad;
+            const lx = (-dx * fy + dy * fx) / rad;
+            const m = evalJellyfishMask(
+              lx,
+              ly,
+              sec * jf.pulseRate + jf.phase,
+              Math.max(-0.85, Math.min(0.85, jf.angVel * 1.45)),
+              jf.tentacleCount,
+            );
+            const weighted = m * jf.depthAlpha;
+            if (weighted > bestAlpha) {
+              bestAlpha = weighted;
               best = m;
-              tint = sh.tint;
+              tint = jf.tint;
             }
           }
 
-          if (best < 0.08) {
-            const hVal = Math.abs(Math.sin((c * 12.9898 + r * 78.233) * 43758.5453)) % 1;
-            if (hVal > 0.992) {
-              ctx.fillStyle = dark ? 'rgba(180,190,210,0.22)' : 'rgba(100,110,125,0.22)';
+          if (bestAlpha < 0.06) {
+            let hInt = Math.imul(c + 37, 374761393) ^ Math.imul(r + 91, 668265263);
+            hInt = Math.imul(hInt ^ (hInt >>> 13), 1274126177);
+            const hv = ((hInt ^ (hInt >>> 16)) >>> 0) / 4294967295;
+            if (hv > 0.9965) {
+              const tw = 0.4 + 0.6 * Math.sin(sec * 1.4 + hv * 60);
+              ctx.fillStyle = dark
+                ? `rgba(180, 190, 210, ${0.20 * tw})`
+                : `rgba(32, 34, 38, ${0.22 * tw})`;
               ctx.fillRect(c * cell + 4, r * cell + 4, 2, 2);
             }
             continue;
           }
 
-          const ncx = (px / w - 0.5) * 1.55;
-          const ncy = (py / h - 0.5) * 1.85;
-          const centerFade = Math.min(1, Math.max(0.18, (ncx * ncx + ncy * ncy) * 1.4));
-          const alpha = best * centerFade;
-
+          // Dark mode: crisp monochrome silver/slate; Light mode: pure monochrome black & graphite grey (zero foreign hues!)
           if (dark) {
             ctx.fillStyle =
               tint === 'cool'
-                ? `rgba(148, 168, 198, ${alpha * 0.28})`
-                : `rgba(186, 174, 158, ${alpha * 0.24})`;
+                ? `rgba(148, 168, 198, ${bestAlpha * 0.28})`
+                : `rgba(186, 174, 158, ${bestAlpha * 0.24})`;
           } else {
             ctx.fillStyle =
               tint === 'cool'
-                ? `rgba(130, 146, 170, ${alpha * 0.4})`
-                : `rgba(164, 150, 134, ${alpha * 0.36})`;
+                ? `rgba(20, 21, 24, ${bestAlpha * 0.22})`
+                : `rgba(64, 66, 72, ${bestAlpha * 0.18})`;
           }
           ctx.fillRect(c * cell + 0.5, r * cell + 0.5, cell - 1, cell - 1);
 
-          const ch = ASCII_CHARS[Math.floor((c * 7 + r * 13 + tickStep) % ASCII_CHARS.length)];
+          const chIdx = Math.min(
+            JELLY_CHARS.length - 1,
+            Math.max(1, Math.floor(best * (JELLY_CHARS.length - 1))),
+          );
+          const ch = JELLY_CHARS[chIdx];
           ctx.fillStyle = dark
-            ? `rgba(235, 240, 248, ${alpha * 0.72})`
-            : `rgba(28, 32, 40, ${alpha * 0.66})`;
+            ? `rgba(235, 240, 248, ${bestAlpha * 0.76})`
+            : tint === 'cool'
+              ? `rgba(14, 15, 18, ${bestAlpha * 0.88})`
+              : `rgba(42, 44, 49, ${bestAlpha * 0.80})`;
           ctx.fillText(ch, px, py + 0.5);
         }
       }
@@ -181,122 +480,42 @@ export const AsciiSharkCanvas: React.FC<{ theme: ThemeMode; className?: string }
       cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, [theme]);
+  }, []);
 
   return <canvas ref={ref} className={`pointer-events-none ${className}`} />;
 };
 
-export const SpectralRibbonCanvas: React.FC<{
+/* ============================================================================
+ * 2. Unified Global Full-Viewport Ambient Backdrop
+ * ============================================================================ */
+
+export const GlobalAmbientBackdrop: React.FC<{
+  backdrop: AmbientBackdrop;
   theme: ThemeMode;
-  strength?: number;
-  erodeEdge?: 'right' | 'bottom';
-  className?: string;
-}> = ({ theme, strength = 0.78, erodeEdge = 'right', className = '' }) => {
-  const ref = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const resize = () => {
-      const p = canvas.parentElement;
-      if (!p) return;
-      const r = p.getBoundingClientRect();
-      canvas.width = Math.max(1, Math.floor(r.width));
-      canvas.height = Math.max(1, Math.floor(r.height));
-    };
-    resize();
-    const ro = new ResizeObserver(resize);
-    if (canvas.parentElement) ro.observe(canvas.parentElement);
-
-    let raf = 0;
-    const draw = (now: number) => {
-      const t = now * 0.0008;
-      const w = canvas.width;
-      const h = canvas.height;
-      const dark = theme === 'dark';
-
-      ctx.clearRect(0, 0, w, h);
-      ctx.fillStyle = dark ? '#111319' : '#F3F4F7';
-      ctx.fillRect(0, 0, w, h);
-
-      const bands = [
-        { color: dark ? 'rgba(242,197,124,0.34)' : 'rgba(242,197,124,0.42)', amp: 0.22, freq: 1.6, off: 0, y: 0.36 },
-        { color: dark ? 'rgba(124,212,230,0.34)' : 'rgba(124,212,230,0.42)', amp: 0.24, freq: 1.9, off: 1.3, y: 0.48 },
-        { color: dark ? 'rgba(180,142,232,0.28)' : 'rgba(180,142,232,0.34)', amp: 0.2, freq: 1.4, off: 2.6, y: 0.6 },
-        { color: dark ? 'rgba(125,226,199,0.28)' : 'rgba(125,226,199,0.34)', amp: 0.18, freq: 2.1, off: 3.9, y: 0.42 },
-      ];
-      ctx.save();
-      ctx.filter = 'blur(18px)';
-      for (const b of bands) {
-        ctx.beginPath();
-        for (let x = 0; x <= w; x += 18) {
-          const nx = x / Math.max(w, 1);
-          const y = h * b.y + Math.sin(nx * Math.PI * b.freq + t + b.off) * h * b.amp;
-          if (x === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.strokeStyle = b.color;
-        ctx.lineWidth = Math.max(20, h * 0.24) * strength;
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      // Parallel thin-film contour interference lines
-      ctx.save();
-      ctx.strokeStyle = dark ? 'rgba(255,255,255,0.08)' : 'rgba(20,24,32,0.06)';
-      ctx.lineWidth = 1;
-      for (let k = -2; k <= 2; k++) {
-        ctx.beginPath();
-        for (let x = 0; x <= w; x += 14) {
-          const nx = x / Math.max(w, 1);
-          const y = h * 0.48 + k * 7 + Math.sin(nx * 5.2 + t * 0.9) * h * 0.14;
-          if (x === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      // Wave-like stepped pixel-glitch erosion
-      ctx.fillStyle = dark ? 'rgba(14,16,20,0.92)' : 'rgba(255,255,255,0.9)';
-      if (erodeEdge === 'right') {
-        const rowH = 4;
-        const rows = Math.ceil(h / rowH);
-        for (let r = 0; r < rows; r++) {
-          const ny = r / Math.max(rows, 1);
-          const hash = Math.abs(Math.sin(r * 19.31 + Math.floor(t * 2.5) * 0.13)) % 1;
-          const creep = 0.12 + Math.sin(ny * 7 + t * 1.1) * 0.06 + hash * 0.13;
-          const bx = w * (1 - creep);
-          ctx.fillRect(bx, r * rowH, w - bx, rowH);
-        }
-      } else {
-        const colW = 6;
-        const cols = Math.ceil(w / colW);
-        for (let c = 0; c < cols; c++) {
-          const nx = c / Math.max(cols, 1);
-          const hash = Math.abs(Math.sin(c * 23.7 + Math.floor(t * 2.5) * 0.17)) % 1;
-          const rise = 0.08 + Math.sin(nx * 10 + t * 1.3) * 0.025 + hash * 0.07;
-          const bh = h * rise;
-          ctx.fillRect(c * colW, h - bh, colW, bh);
-        }
-      }
-
-      if (!reduced) raf = requestAnimationFrame(draw);
-    };
-
-    raf = requestAnimationFrame(draw);
-    return () => {
-      cancelAnimationFrame(raf);
-      ro.disconnect();
-    };
-  }, [theme, strength, erodeEdge]);
-
-  return <canvas ref={ref} className={`pointer-events-none ${className}`} />;
+}> = ({ backdrop, theme }) => {
+  if (backdrop === 'clean') {
+    return (
+      <div
+        className="fixed inset-0 z-0 pointer-events-none m-microgrid"
+        style={{ background: 'var(--bg)' }}
+        aria-hidden="true"
+      />
+    );
+  }
+  return (
+    <div
+      className="fixed inset-0 z-0 pointer-events-none m-microgrid"
+      style={{ background: 'var(--bg)' }}
+      aria-hidden="true"
+    >
+      <AsciiJellyfishCanvas theme={theme} className="absolute inset-0 w-full h-full" />
+    </div>
+  );
 };
+
+/* ============================================================================
+ * 3. Theme-Toggle Glitch Sweep Overlay
+ * ============================================================================ */
 
 export const GlitchSweepOverlay: React.FC<{ pulse: number; theme: ThemeMode }> = ({
   pulse,
@@ -327,15 +546,15 @@ export const GlitchSweepOverlay: React.FC<{ pulse: number; theme: ThemeMode }> =
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       if (progress > 0.01) {
         const bandX = canvas.width * progress;
-        const rowH = 6;
+        const rowH = 4;
         const rows = Math.ceil(canvas.height / rowH);
         for (let i = 0; i < rows; i++) {
-          const jitter = ((Math.sin(i * 12.7 + progress * 9) + 1) * 0.5) * 90;
-          ctx.fillStyle = theme === 'dark' ? 'rgba(14,16,20,0.62)' : 'rgba(255,255,255,0.62)';
-          ctx.fillRect(bandX - jitter, i * rowH, 46 + jitter * 0.6, rowH);
-          if (i % 5 === 0) {
-            ctx.fillStyle = 'rgba(124,212,230,0.34)';
-            ctx.fillRect(bandX - jitter - 14, i * rowH, 14, rowH);
+          const jitter = ((Math.sin(i * 19.7 + progress * 11) + 1) * 0.5) * 95;
+          ctx.fillStyle = theme === 'dark' ? 'rgba(8,10,16,0.58)' : 'rgba(244,246,250,0.58)';
+          ctx.fillRect(bandX - jitter, i * rowH, 42 + jitter * 0.55, rowH);
+          if (i % 6 === 0) {
+            ctx.fillStyle = 'rgba(180,192,210,0.32)';
+            ctx.fillRect(bandX - jitter - 12, i * rowH, 12, rowH);
           }
         }
         raf = requestAnimationFrame(step);
@@ -343,7 +562,10 @@ export const GlitchSweepOverlay: React.FC<{ pulse: number; theme: ThemeMode }> =
     };
 
     raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro_noop();
+    };
   }, [pulse, theme]);
 
   return (
@@ -354,3 +576,7 @@ export const GlitchSweepOverlay: React.FC<{ pulse: number; theme: ThemeMode }> =
     />
   );
 };
+
+function ro_noop() {
+  // no-op cleanup marker
+}

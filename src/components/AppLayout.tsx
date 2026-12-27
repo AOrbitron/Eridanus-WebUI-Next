@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutGrid,
@@ -24,8 +24,11 @@ import {
   Sun,
   Moon,
   ChevronLeft,
+  ChevronDown,
+  ChevronRight,
   LogOut,
   KeyRound,
+  UserCircle2,
   Menu,
   X,
   RefreshCw,
@@ -33,7 +36,7 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { api, setAuthToken } from '@/lib/api';
-import { GlitchSweepOverlay } from './CanvasEffects';
+import { GlobalAmbientBackdrop, GlitchSweepOverlay } from './CanvasEffects';
 import { CommandPalette } from './CommandPalette';
 import { ToastHost } from './ToastHost';
 import { ProfileModal } from './ProfileModal';
@@ -45,9 +48,18 @@ interface NavItem {
   external?: boolean;
 }
 
-const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
+interface NavGroup {
+  id: string;
+  title: string;
+  collapsible?: boolean;
+  items: NavItem[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
   {
+    id: 'workspace',
     title: '工作台',
+    collapsible: false,
     items: [
       { to: '/dashboard', label: '总览', icon: LayoutGrid },
       { to: '/chat', label: '主人对话', icon: MessageSquare },
@@ -55,28 +67,9 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
-    title: '能力调度',
-    items: [
-      { to: '/models', label: '模型快切', icon: Cpu },
-      { to: '/personas', label: '人设卡', icon: UserRoundCog },
-      { to: '/sandbox', label: '测试沙箱', icon: FlaskConical },
-      { to: '/mface', label: '表情工坊', icon: SmilePlus },
-      { to: '/functions', label: '功能开关', icon: SlidersHorizontal },
-      { to: '/live2d', label: 'Live2D 舞台', icon: Sparkles },
-    ],
-  },
-  {
-    title: '观测运营',
-    items: [
-      { to: '/logs', label: '实时日志', icon: Terminal },
-      { to: '/databases', label: '数据库', icon: Database },
-      { to: '/qzone', label: 'QQ 空间', icon: Globe },
-      { to: '/schedules', label: '定时计划', icon: CalendarClock },
-      { to: '/users', label: '用户档案', icon: Users },
-    ],
-  },
-  {
+    id: 'system',
     title: '系统配置',
+    collapsible: true,
     items: [
       { to: '/config', label: '配置中心', icon: FileSliders },
       { to: '/menu', label: '帮助菜单', icon: BookOpen },
@@ -88,6 +81,31 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
         icon: ExternalLink,
         external: true,
       },
+    ],
+  },
+  {
+    id: 'ai',
+    title: '能力调度',
+    collapsible: true,
+    items: [
+      { to: '/models', label: '模型快切', icon: Cpu },
+      { to: '/personas', label: '人设卡', icon: UserRoundCog },
+      { to: '/functions', label: '功能开关', icon: SlidersHorizontal },
+      { to: '/mface', label: '表情工坊', icon: SmilePlus },
+      { to: '/sandbox', label: '测试沙箱', icon: FlaskConical },
+      { to: '/live2d', label: 'Live2D 舞台', icon: Sparkles },
+    ],
+  },
+  {
+    id: 'observe',
+    title: '观测运营',
+    collapsible: true,
+    items: [
+      { to: '/logs', label: '实时日志', icon: Terminal },
+      { to: '/databases', label: '数据库', icon: Database },
+      { to: '/users', label: '用户档案', icon: Users },
+      { to: '/schedules', label: '定时计划', icon: CalendarClock },
+      { to: '/qzone', label: 'QQ 空间', icon: Globe },
     ],
   },
 ];
@@ -113,10 +131,28 @@ const ROUTE_TITLES: Record<string, string> = {
   '/about': '关于',
 };
 
+const NAV_GROUPS_STORAGE_KEY = 'eridanus_nav_groups_v2';
+
+function loadInitialOpenGroups(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(NAV_GROUPS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  // 默认展开系统配置，折叠能力调度与观测运营，保持左侧清爽透气
+  return { system: true, ai: false, observe: false };
+}
+
 export const AppLayout: React.FC = () => {
   const {
     theme,
     toggleTheme,
+    backdrop,
+    setBackdrop,
     sidebarCollapsed,
     toggleSidebar,
     setCmdOpen,
@@ -131,10 +167,42 @@ export const AppLayout: React.FC = () => {
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(loadInitialOpenGroups);
   const [proto, setProto] = useState<any>(null);
   const [reloading, setReloading] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
 
   const isWebQQ = location.pathname === '/webqq';
+
+  // 访问折叠分组内的路由时自动展开对应分组
+  useEffect(() => {
+    const owner = NAV_GROUPS.find(
+      (g) => g.collapsible && g.items.some((i) => !i.external && location.pathname.startsWith(i.to)),
+    );
+    if (owner && !openGroups[owner.id]) {
+      setOpenGroups((prev) => {
+        const next = { ...prev, [owner.id]: true };
+        try {
+          localStorage.setItem(NAV_GROUPS_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    }
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [accountMenuOpen]);
 
   useEffect(() => {
     let alive = true;
@@ -158,7 +226,20 @@ export const AppLayout: React.FC = () => {
     setMobileOpen(false);
   }, [location.pathname]);
 
+  const toggleGroup = (id: string) => {
+    setOpenGroups((prev) => {
+      const next = { ...prev, [id]: !prev[id] };
+      try {
+        localStorage.setItem('eridanus_nav_groups', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
   const handleLogout = async () => {
+    setAccountMenuOpen(false);
     try {
       await api.logout();
     } catch {
@@ -167,7 +248,7 @@ export const AppLayout: React.FC = () => {
     setAuthToken('');
     localStorage.removeItem('saved_account');
     localStorage.removeItem('saved_password');
-    setAuth(false, '');
+    setAuth(false, '', false);
     navigate('/login');
   };
 
@@ -189,9 +270,9 @@ export const AppLayout: React.FC = () => {
 
   const sidebarContent = (
     <div className="flex flex-col h-full justify-between select-none">
-      <div className="p-3 space-y-4 overflow-y-auto flex-1">
+      <div className="p-3.5 space-y-5 overflow-y-auto flex-1">
         {/* Brand + Collapse Toggle */}
-        <div className="flex items-center justify-between gap-2 px-1">
+        <div className="flex items-center justify-between gap-2 px-1 pt-0.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/eridanus-logo.png"
@@ -228,127 +309,121 @@ export const AppLayout: React.FC = () => {
           </button>
         </div>
 
-        {/* Grouped Navigation */}
-        <nav className="space-y-3.5 text-xs" aria-label="主导航">
-          {NAV_GROUPS.map((group) => (
-            <div key={group.title} className="space-y-1">
-              {!sidebarCollapsed && (
-                <div
-                  className="px-2.5 text-[11px] font-medium"
-                  style={{ color: 'var(--muted)' }}
-                >
-                  {group.title}
-                </div>
-              )}
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                if (item.external) {
-                  return (
-                    <a
-                      key={item.to}
-                      href={item.to}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title={item.label}
-                      className={`w-full flex items-center ${
-                        sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-2.5'
-                      } py-2 rounded-xl transition-colors hover:bg-[var(--tile)]`}
-                      style={{ color: 'var(--ink)' }}
+        {/* Breathable Accordion Navigation */}
+        <nav className="space-y-4 text-[13px]" aria-label="主导航">
+          {NAV_GROUPS.map((group) => {
+            const isOpen = sidebarCollapsed || !group.collapsible || Boolean(openGroups[group.id]);
+            const hasActiveChild = group.items.some(
+              (i) => !i.external && location.pathname.startsWith(i.to),
+            );
+            return (
+              <div key={group.id} className="space-y-1.5">
+                {!sidebarCollapsed &&
+                  (group.collapsible ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleGroup(group.id)}
+                      className="w-full px-2.5 py-1.5 rounded-xl flex items-center justify-between text-xs font-medium cursor-pointer hover:bg-[var(--tile)] transition-colors"
+                      style={{ color: hasActiveChild ? 'var(--ink)' : 'var(--muted)' }}
                     >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        <Icon className="w-4 h-4 shrink-0" />
-                        {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                      <span className="flex items-center gap-1.5">
+                        {isOpen ? (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        )}
+                        <span>{group.title}</span>
                       </span>
-                      {!sidebarCollapsed && (
-                        <span className="text-[10px] m-mono" style={{ color: 'var(--muted)' }}>
-                          ↗
-                        </span>
-                      )}
-                    </a>
-                  );
-                }
-                return (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    title={item.label}
-                    className={({ isActive }) =>
-                      `w-full flex items-center ${
-                        sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-2.5'
-                      } py-2 rounded-xl transition-colors ${
-                        isActive ? 'font-semibold' : 'font-medium hover:bg-[var(--tile)]'
-                      }`
-                    }
-                    style={({ isActive }) => ({
-                      background: isActive ? 'var(--solid)' : undefined,
-                      color: isActive ? 'var(--solid-fg)' : 'var(--ink)',
+                      <span className="text-[11px] m-mono opacity-75">{group.items.length}</span>
+                    </button>
+                  ) : (
+                    <div
+                      className="px-2.5 pb-0.5 text-[11px] font-medium"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      {group.title}
+                    </div>
+                  ))}
+
+                {isOpen && (
+                  <div className="space-y-1">
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      if (item.external) {
+                        return (
+                          <a
+                            key={item.to}
+                            href={item.to}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={item.label}
+                            className={`w-full flex items-center ${
+                              sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-3'
+                            } py-2.5 rounded-xl transition-colors hover:bg-[var(--tile)]`}
+                            style={{ color: 'var(--ink)' }}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <Icon className="w-4 h-4 shrink-0" />
+                              {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                            </span>
+                            {!sidebarCollapsed && (
+                              <span className="text-[11px] m-mono" style={{ color: 'var(--muted)' }}>
+                                ↗
+                              </span>
+                            )}
+                          </a>
+                        );
+                      }
+                      return (
+                        <NavLink
+                          key={item.to}
+                          to={item.to}
+                          title={item.label}
+                          className={({ isActive }) =>
+                            `w-full flex items-center ${
+                              sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-3'
+                            } py-2.5 rounded-xl transition-colors ${
+                              isActive ? 'font-semibold' : 'font-normal hover:bg-[var(--tile)]'
+                            }`
+                          }
+                          style={({ isActive }) => ({
+                            background: isActive ? 'var(--solid)' : undefined,
+                            color: isActive ? 'var(--solid-fg)' : 'var(--ink)',
+                          })}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <Icon className="w-4 h-4 shrink-0" />
+                            {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                          </span>
+                        </NavLink>
+                      );
                     })}
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <Icon className="w-4 h-4 shrink-0" />
-                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                    </span>
-                  </NavLink>
-                );
-              })}
-            </div>
-          ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </nav>
       </div>
 
-      {/* Bottom Dynamic Protocol Status & Account Bar */}
-      <div className="p-3 border-t space-y-2 text-xs" style={{ borderColor: 'var(--border)' }}>
-        <div className="m-tile px-2.5 py-2 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              className="w-2 h-2 rounded-full shrink-0"
-              style={{ background: proto?.connected ? 'var(--ok)' : 'var(--muted)' }}
-            />
-            {!sidebarCollapsed && (
-              <div className="min-w-0">
-                <div className="font-medium truncate">{protoLabel}</div>
-                <div className="text-[11px] m-mono truncate" style={{ color: 'var(--muted)' }}>
-                  {proto?.connected
-                    ? `${proto.rtt_ms ?? '-'}ms · ${proto.group_count ?? 0}群`
-                    : '未连接'}
-                </div>
+      {/* Bottom Calm Protocol Status Pill Only */}
+      <div className="p-3.5 border-t text-xs" style={{ borderColor: 'var(--border)' }}>
+        <div className="m-tile px-3 py-2.5 flex items-center gap-2.5 min-w-0">
+          <span
+            className="w-2 h-2 rounded-full shrink-0"
+            style={{ background: proto?.connected ? 'var(--ok)' : 'var(--muted)' }}
+          />
+          {!sidebarCollapsed && (
+            <div className="min-w-0 flex-1">
+              <div className="font-medium truncate">{protoLabel}</div>
+              <div className="text-[11px] m-mono truncate" style={{ color: 'var(--muted)' }}>
+                {proto?.connected
+                  ? `${proto.rtt_ms ?? '-'}ms · ${proto.group_count ?? 0}群`
+                  : '未连接'}
               </div>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={toggleTheme}
-            title={theme === 'dark' ? '切至浅色' : '切至深色'}
-            className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--card)]"
-            style={{ color: 'var(--muted)' }}
-          >
-            {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-          </button>
+            </div>
+          )}
         </div>
-
-        {!sidebarCollapsed && (
-          <div className="flex items-center justify-between px-1">
-            <button
-              type="button"
-              onClick={() => setProfileOpen(true)}
-              className="flex items-center gap-1.5 text-[11px] hover:underline cursor-pointer truncate"
-              style={{ color: 'var(--muted)' }}
-            >
-              <KeyRound className="w-3 h-3 shrink-0" />
-              <span className="truncate">{account || 'eridanus'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              title="退出登录"
-              className="flex items-center gap-1 text-[11px] hover:underline cursor-pointer shrink-0"
-              style={{ color: 'var(--muted)' }}
-            >
-              <LogOut className="w-3 h-3" />
-              <span>退出</span>
-            </button>
-          </div>
-        )}
       </div>
     </div>
   );
@@ -356,13 +431,15 @@ export const AppLayout: React.FC = () => {
   const pageTitle = ROUTE_TITLES[location.pathname] || 'Eridanus';
 
   return (
-    <div className="flex h-screen w-full overflow-hidden" style={{ background: 'var(--bg)' }}>
+    <div className="relative flex h-screen w-full overflow-hidden">
+      {/* Persistent Full-Viewport Ambient Background (ASCII Jellyfish / Clean) */}
+      <GlobalAmbientBackdrop backdrop={backdrop} theme={theme} />
+
       {/* Desktop Sidebar */}
       <aside
-        className="hidden md:flex flex-col shrink-0 border-r transition-all duration-200"
+        className="relative z-10 hidden md:flex flex-col shrink-0 border-r transition-all duration-200 m-glass-bar"
         style={{
-          width: sidebarCollapsed ? 68 : 228,
-          background: 'var(--sidebar)',
+          width: sidebarCollapsed ? 68 : 236,
           borderColor: 'var(--border)',
         }}
       >
@@ -377,8 +454,8 @@ export const AppLayout: React.FC = () => {
           onClick={() => setMobileOpen(false)}
         >
           <aside
-            className="w-64 h-full border-r"
-            style={{ background: 'var(--sidebar)', borderColor: 'var(--border)' }}
+            className="w-64 h-full border-r m-glass-bar"
+            style={{ borderColor: 'var(--border)' }}
             onClick={(e) => e.stopPropagation()}
           >
             {sidebarContent}
@@ -387,11 +464,11 @@ export const AppLayout: React.FC = () => {
       )}
 
       {/* Main Column */}
-      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+      <div className="relative z-10 flex-1 min-w-0 flex flex-col overflow-hidden">
         {!isWebQQ && (
           <header
-            className="h-14 px-4 sm:px-5 border-b flex items-center justify-between gap-3 shrink-0"
-            style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
+            className="h-14 px-4 sm:px-6 border-b flex items-center justify-between gap-3 shrink-0 m-glass-bar"
+            style={{ borderColor: 'var(--border)' }}
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <button
@@ -402,7 +479,7 @@ export const AppLayout: React.FC = () => {
               >
                 <Menu className="w-4 h-4" />
               </button>
-              <h1 className="text-sm font-semibold truncate">{pageTitle}</h1>
+              <h1 className="text-[15px] font-semibold truncate">{pageTitle}</h1>
               {proto?.connected && (
                 <span
                   className="hidden lg:inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full m-tile m-mono"
@@ -419,11 +496,11 @@ export const AppLayout: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setCmdOpen(true)}
-                className="m-tile px-3 py-1.5 flex items-center gap-2 cursor-pointer"
+                className="m-tile px-3 py-1.5 flex items-center gap-2 cursor-pointer hover:border-[var(--border-hi)]"
                 style={{ color: 'var(--muted)' }}
               >
                 <Search className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">搜索配置、页面</span>
+                <span className="hidden md:inline">搜索配置、页面</span>
                 <kbd
                   className="m-mono text-[11px] px-1 rounded"
                   style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
@@ -431,22 +508,137 @@ export const AppLayout: React.FC = () => {
                   Ctrl K
                 </kbd>
               </button>
+
               <button
                 type="button"
                 disabled={reloading}
                 onClick={handleHotReload}
                 className="hidden sm:inline-flex items-center gap-1.5 m-btn-ghost px-3 py-1.5"
+                title="热重载全部插件"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${reloading ? 'animate-spin' : ''}`} />
                 <span>热重载</span>
               </button>
+
+              {/* Global Full-Site Ambient Background Switcher */}
+              <div className="hidden lg:flex items-center p-0.5 rounded-full m-tile text-[11px]">
+                {(
+                  [
+                    ['jellyfish', 'ASCII 水母'],
+                    ['clean', '纯净'],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setBackdrop(k)}
+                    className={`${backdrop === k ? 'm-btn' : ''} px-2.5 py-1 rounded-full cursor-pointer transition-colors`}
+                    style={backdrop === k ? undefined : { color: 'var(--muted)' }}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+
               <button
                 type="button"
-                onClick={() => navigate('/ops')}
-                className="m-btn px-3.5 py-1.5 font-medium"
+                onClick={toggleTheme}
+                title={theme === 'dark' ? '切至浅色主题' : '切至深色主题'}
+                className="w-8 h-8 rounded-full m-btn-ghost flex items-center justify-center shrink-0"
               >
-                运维
+                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
               </button>
+
+              {/* Prominent Top-Right Account Dropdown Menu */}
+              <div className="relative" ref={accountMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setAccountMenuOpen((o) => !o)}
+                  className="m-btn px-3.5 py-1.5 font-medium inline-flex items-center gap-1.5"
+                  aria-expanded={accountMenuOpen}
+                  title="账户菜单"
+                >
+                  <UserCircle2 className="w-4 h-4 shrink-0" />
+                  <span className="max-w-[96px] truncate">{account || '管理员'}</span>
+                  <ChevronDown
+                    className="w-3.5 h-3.5 transition-transform"
+                    style={{ transform: accountMenuOpen ? 'rotate(180deg)' : undefined }}
+                  />
+                </button>
+
+                {accountMenuOpen && (
+                  <div
+                    className="absolute right-0 mt-2 w-52 m-card p-1.5 z-40 space-y-0.5 text-xs"
+                    style={{ boxShadow: 'var(--shadow-lg)' }}
+                  >
+                    <div
+                      className="px-3 py-2 border-b mb-1"
+                      style={{ borderColor: 'var(--border)' }}
+                    >
+                      <div className="font-semibold truncate">{account || '管理员'}</div>
+                      <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                        WebUI 管理员账户
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        setProfileOpen(true);
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-xl flex items-center gap-2.5 hover:bg-[var(--tile)] cursor-pointer transition-colors"
+                    >
+                      <KeyRound className="w-4 h-4 shrink-0" />
+                      <span>修改账户密码</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        navigate('/ops');
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-xl flex items-center gap-2.5 hover:bg-[var(--tile)] cursor-pointer transition-colors"
+                    >
+                      <ServerCog className="w-4 h-4 shrink-0" />
+                      <span>系统运维中心</span>
+                    </button>
+                    <div
+                      className="lg:hidden px-2 py-1.5 border-y my-1 space-y-1"
+                      style={{ borderColor: 'var(--border)' }}
+                    >
+                      <div className="px-1 text-[10px]" style={{ color: 'var(--muted)' }}>
+                        全站背景动效
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            ['jellyfish', '水母'],
+                            ['clean', '纯净'],
+                          ] as const
+                        ).map(([k, lbl]) => (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() => setBackdrop(k)}
+                            className={`${backdrop === k ? 'm-btn' : 'm-tile'} py-1 text-center cursor-pointer`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="w-full text-left px-3 py-2 rounded-xl flex items-center gap-2.5 hover:bg-[var(--tile)] cursor-pointer transition-colors"
+                      style={{ color: 'var(--err)' }}
+                    >
+                      <LogOut className="w-4 h-4 shrink-0" />
+                      <span>退出登录</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </header>
         )}
