@@ -12,6 +12,24 @@ function formatBytes(b: number): string {
   return `${(b / Math.pow(1024, i)).toFixed(i >= 2 ? 1 : 0)} ${units[i]}`;
 }
 
+function buildSmoothPath(points: { x: number; y: number }[]): string {
+  if (!points.length) return '';
+  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+  let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[Math.min(points.length - 1, i + 2)];
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = Math.min(Math.max(p1.y + (p2.y - p0.y) / 6, 8), 148);
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = Math.min(Math.max(p2.y - (p3.y - p1.y) / 6, 8), 148);
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
+
 export const DashboardPage: React.FC = () => {
   const { theme, pushToast } = useAppStore();
   const navigate = useNavigate();
@@ -26,6 +44,7 @@ export const DashboardPage: React.FC = () => {
   const [qzone, setQzone] = useState<any>(null);
   const [liveLogs, setLiveLogs] = useState<any[]>([]);
   const [chartTab, setChartTab] = useState<'messages' | 'funcs'>('messages');
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [rankTab, setRankTab] = useState<'token' | 'signin'>('token');
   const [refreshing, setRefreshing] = useState(false);
 
@@ -103,11 +122,42 @@ export const DashboardPage: React.FC = () => {
     }
   };
 
-  const hourly: any[] = tel?.hourly || [];
+  const hourlyRaw: any[] =
+    tel?.hourly && tel.hourly.length
+      ? tel.hourly
+      : Array.from({ length: 24 }, (_, i) => ({
+          hour: `${String(i).padStart(2, '0')}:00`,
+          received: 0,
+          sent: 0,
+          func_calls: 0,
+        }));
   const maxVal = Math.max(
-    1,
-    ...hourly.map((h) => (chartTab === 'messages' ? h.received + h.sent : h.func_calls)),
+    2,
+    ...hourlyRaw.map((h) =>
+      chartTab === 'messages' ? Math.max(Number(h.received || 0), Number(h.sent || 0)) : Number(h.func_calls || 0),
+    ),
   );
+  const chartW = 640;
+  const chartH = 160;
+  const padL = 34;
+  const padR = 12;
+  const padT = 12;
+  const padB = 22;
+  const plotW = chartW - padL - padR;
+  const plotH = chartH - padT - padB;
+  const toX = (i: number) => padL + (i / Math.max(1, hourlyRaw.length - 1)) * plotW;
+  const toY = (v: number) => padT + plotH - (Math.max(0, v) / maxVal) * plotH;
+
+  const recvPts = hourlyRaw.map((h, i) => ({ x: toX(i), y: toY(Number(h.received || 0)) }));
+  const sentPts = hourlyRaw.map((h, i) => ({ x: toX(i), y: toY(Number(h.sent || 0)) }));
+  const funcPts = hourlyRaw.map((h, i) => ({ x: toX(i), y: toY(Number(h.func_calls || 0)) }));
+  const recvLine = buildSmoothPath(recvPts);
+  const sentLine = buildSmoothPath(sentPts);
+  const funcLine = buildSmoothPath(funcPts);
+  const baselineY = padT + plotH;
+  const areaOf = (line: string) =>
+    line ? `${line} L ${toX(hourlyRaw.length - 1).toFixed(1)} ${baselineY} L ${toX(0).toFixed(1)} ${baselineY} Z` : '';
+  const nowHour = new Date().getHours();
   const sys = tel?.system || {};
   const memPct = Math.round(sys.memory_percent || 0);
   const diskPct = Math.round(sys.disk_percent || 0);
@@ -339,24 +389,51 @@ export const DashboardPage: React.FC = () => {
       {/* Main Split: Left 7 (Chart + Live Logs) / Right 5 (DB Live + Schedules + QZone + Ranks) */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 space-y-5 min-w-0">
-          {/* Hourly Bar Chart */}
-          <div className="m-card p-5 space-y-4">
+          {/* Dual-Color 24h Smooth Line & Area Chart */}
+          <div className="m-card p-5 space-y-3.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2">
-                <Activity className="w-4 h-4" style={{ color: 'var(--muted)' }} />
-                <span className="text-sm font-semibold">24 小时活跃曲线</span>
+              <div className="flex items-center gap-3 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Activity className="w-4 h-4" style={{ color: 'var(--muted)' }} />
+                  <span className="text-sm font-semibold">24 小时活跃曲线</span>
+                </div>
+                {chartTab === 'messages' ? (
+                  <div className="flex items-center gap-3 text-[11px] m-mono" style={{ color: 'var(--muted)' }}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full" style={{ background: '#10b981' }} />
+                      <span>接收 {tel?.today_received ?? 0}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full" style={{ background: '#38bdf8' }} />
+                      <span>发送 {tel?.today_sent ?? 0}</span>
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 text-[11px] m-mono" style={{ color: 'var(--muted)' }}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full" style={{ background: '#a855f7' }} />
+                      <span>功能调用 {tel?.today_func_calls ?? 0}</span>
+                    </span>
+                  </div>
+                )}
               </div>
               <div className="m-tile p-0.5 flex text-xs">
                 <button
                   type="button"
-                  onClick={() => setChartTab('messages')}
+                  onClick={() => {
+                    setChartTab('messages');
+                    setHoverIdx(null);
+                  }}
                   className={`${chartTab === 'messages' ? 'm-btn' : ''} px-2.5 py-1 rounded-full cursor-pointer`}
                 >
                   消息收发
                 </button>
                 <button
                   type="button"
-                  onClick={() => setChartTab('funcs')}
+                  onClick={() => {
+                    setChartTab('funcs');
+                    setHoverIdx(null);
+                  }}
                   className={`${chartTab === 'funcs' ? 'm-btn' : ''} px-2.5 py-1 rounded-full cursor-pointer`}
                 >
                   功能调用
@@ -364,36 +441,204 @@ export const DashboardPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="h-40 flex items-end gap-1.5 pt-2">
-              {(hourly.length ? hourly : Array.from({ length: 24 }, (_, i) => ({ hour: `${i}:00`, received: 0, sent: 0, func_calls: 0 }))).map(
-                (h, i) => {
-                  const v = chartTab === 'messages' ? h.received + h.sent : h.func_calls;
-                  const pct = Math.max(4, Math.round((v / maxVal) * 100));
-                  const isNow = i === new Date().getHours();
+            <div className="relative w-full select-none" onMouseLeave={() => setHoverIdx(null)}>
+              <svg
+                viewBox={`0 0 ${chartW} ${chartH}`}
+                className="w-full h-44 overflow-visible"
+                role="img"
+                aria-label="24 小时活跃折线图"
+              >
+                <defs>
+                  <linearGradient id="gradRecv" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#10b981" stopOpacity="0.24" />
+                    <stop offset="100%" stopColor="#10b981" stopOpacity="0" />
+                  </linearGradient>
+                  <linearGradient id="gradSent" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.22" />
+                    <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+                  </linearGradient>
+                  <linearGradient id="gradFunc" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#a855f7" stopOpacity="0.24" />
+                    <stop offset="100%" stopColor="#a855f7" stopOpacity="0" />
+                  </linearGradient>
+                </defs>
+
+                {/* Horizontal Gridlines & Y Ticks */}
+                {[0, 0.5, 1].map((ratio, idx) => {
+                  const y = padT + plotH * (1 - ratio);
+                  const val = Math.round(maxVal * ratio);
                   return (
-                    <div
-                      key={h.hour}
-                      className="flex-1 h-full flex flex-col items-center justify-end gap-1 group"
-                      title={`${h.hour} · 数值 ${v}`}
-                    >
-                      <div
-                        className="w-full rounded-t transition-all"
-                        style={{
-                          height: `${pct}%`,
-                          background: isNow ? 'var(--solid)' : 'var(--tile)',
-                          border: `1px solid ${isNow ? 'var(--solid)' : 'var(--border)'}`,
-                        }}
+                    <g key={idx}>
+                      <line
+                        x1={padL}
+                        x2={chartW - padR}
+                        y1={y}
+                        y2={y}
+                        stroke="var(--border)"
+                        strokeDasharray={ratio === 0 ? undefined : '3 4'}
                       />
-                      {i % 4 === 0 ? (
-                        <span className="text-[10px] m-mono" style={{ color: 'var(--muted)' }}>
-                          {h.hour.slice(0, 2)}
-                        </span>
-                      ) : (
-                        <span className="text-[10px] opacity-0">0</span>
-                      )}
-                    </div>
+                      <text
+                        x={padL - 6}
+                        y={y + 3.5}
+                        textAnchor="end"
+                        fill="var(--muted)"
+                        fontSize="10"
+                        className="m-mono"
+                      >
+                        {val}
+                      </text>
+                    </g>
                   );
-                },
+                })}
+
+                {/* Current Hour Subtle Marker */}
+                {nowHour >= 0 && nowHour < hourlyRaw.length && (
+                  <line
+                    x1={toX(nowHour)}
+                    x2={toX(nowHour)}
+                    y1={padT}
+                    y2={baselineY}
+                    stroke="var(--border-hi)"
+                    strokeDasharray="2 3"
+                  />
+                )}
+
+                {/* Dual-Color Series or Function Calls Series */}
+                {chartTab === 'messages' ? (
+                  <>
+                    <path d={areaOf(recvLine)} fill="url(#gradRecv)" />
+                    <path d={areaOf(sentLine)} fill="url(#gradSent)" />
+                    <path
+                      d={recvLine}
+                      fill="none"
+                      stroke="#10b981"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d={sentLine}
+                      fill="none"
+                      stroke="#38bdf8"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </>
+                ) : (
+                  <>
+                    <path d={areaOf(funcLine)} fill="url(#gradFunc)" />
+                    <path
+                      d={funcLine}
+                      fill="none"
+                      stroke="#a855f7"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </>
+                )}
+
+                {/* Hover Crosshair & Active Dots */}
+                {hoverIdx !== null && hourlyRaw[hoverIdx] && (
+                  <g>
+                    <line
+                      x1={toX(hoverIdx)}
+                      x2={toX(hoverIdx)}
+                      y1={padT}
+                      y2={baselineY}
+                      stroke="var(--ink)"
+                      strokeOpacity="0.35"
+                      strokeWidth="1"
+                    />
+                    {chartTab === 'messages' ? (
+                      <>
+                        <circle
+                          cx={recvPts[hoverIdx].x}
+                          cy={recvPts[hoverIdx].y}
+                          r="4"
+                          fill="#10b981"
+                          stroke="var(--card)"
+                          strokeWidth="1.5"
+                        />
+                        <circle
+                          cx={sentPts[hoverIdx].x}
+                          cy={sentPts[hoverIdx].y}
+                          r="4"
+                          fill="#38bdf8"
+                          stroke="var(--card)"
+                          strokeWidth="1.5"
+                        />
+                      </>
+                    ) : (
+                      <circle
+                        cx={funcPts[hoverIdx].x}
+                        cy={funcPts[hoverIdx].y}
+                        r="4"
+                        fill="#a855f7"
+                        stroke="var(--card)"
+                        strokeWidth="1.5"
+                      />
+                    )}
+                  </g>
+                )}
+
+                {/* X-Axis Hour Labels */}
+                {hourlyRaw.map((h, i) =>
+                  i % 4 === 0 || i === hourlyRaw.length - 1 ? (
+                    <text
+                      key={h.hour}
+                      x={toX(i)}
+                      y={chartH - 4}
+                      textAnchor="middle"
+                      fill={i === nowHour ? 'var(--ink)' : 'var(--muted)'}
+                      fontWeight={i === nowHour ? 600 : 400}
+                      fontSize="10"
+                      className="m-mono"
+                    >
+                      {String(h.hour).slice(0, 2)}
+                    </text>
+                  ) : null,
+                )}
+
+                {/* Invisible Interactive Hover Slices */}
+                {hourlyRaw.map((h, i) => {
+                  const step = plotW / Math.max(1, hourlyRaw.length - 1);
+                  return (
+                    <rect
+                      key={`hit-${h.hour}`}
+                      x={toX(i) - step / 2}
+                      y={padT}
+                      width={step}
+                      height={plotH}
+                      fill="transparent"
+                      className="cursor-crosshair"
+                      onMouseEnter={() => setHoverIdx(i)}
+                    />
+                  );
+                })}
+              </svg>
+
+              {/* Floating Tooltip */}
+              {hoverIdx !== null && hourlyRaw[hoverIdx] && (
+                <div
+                  className="pointer-events-none absolute top-1 z-10 m-card px-2.5 py-1.5 text-[11px] m-mono flex items-center gap-2.5 shadow-md whitespace-nowrap"
+                  style={{
+                    left: `${Math.min(72, Math.max(8, (hoverIdx / Math.max(1, hourlyRaw.length - 1)) * 100))}%`,
+                    transform: 'translateX(-20%)',
+                    backdropFilter: 'blur(10px)',
+                  }}
+                >
+                  <span className="font-semibold">{hourlyRaw[hoverIdx].hour}</span>
+                  {chartTab === 'messages' ? (
+                    <>
+                      <span style={{ color: '#10b981' }}>收 {hourlyRaw[hoverIdx].received || 0}</span>
+                      <span style={{ color: '#38bdf8' }}>发 {hourlyRaw[hoverIdx].sent || 0}</span>
+                    </>
+                  ) : (
+                    <span style={{ color: '#a855f7' }}>调用 {hourlyRaw[hoverIdx].func_calls || 0}</span>
+                  )}
+                </div>
               )}
             </div>
           </div>

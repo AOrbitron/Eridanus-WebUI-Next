@@ -52,7 +52,6 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { to: '/dashboard', label: '总览', icon: LayoutGrid },
       { to: '/chat', label: '主人对话', icon: MessageSquare },
       { to: '/webqq', label: 'WebQQ', icon: MessagesSquare },
-      { to: '/live2d', label: 'Live2D 舞台', icon: Sparkles },
     ],
   },
   {
@@ -63,6 +62,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { to: '/sandbox', label: '测试沙箱', icon: FlaskConical },
       { to: '/mface', label: '表情工坊', icon: SmilePlus },
       { to: '/functions', label: '功能开关', icon: SlidersHorizontal },
+      { to: '/live2d', label: 'Live2D 舞台', icon: Sparkles },
     ],
   },
   {

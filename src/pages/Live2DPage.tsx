@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Plus, Minus, Trash2, Send } from 'lucide-react';
+import { Plus, Minus, Trash2, Send, Power, PowerOff, Sparkles } from 'lucide-react';
 import { Live2DEngine } from '@/lib/live2dEngine';
 import type { HistoryItem } from '@/lib/live2dEngine';
 import { useAppStore } from '@/store/useAppStore';
@@ -12,14 +12,23 @@ export const Live2DPage: React.FC = () => {
   const logEndRef = useRef<HTMLDivElement>(null);
   const bubbleTimer = useRef<number>(0);
 
+  // 默认关闭：不加载 Pixi/Cubism 脚本，不创建 WebGL 上下文，零 GPU/CPU 后台消耗
+  const [stageActive, setStageActive] = useState(false);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [input, setInput] = useState('');
-  const [status, setStatus] = useState('正在初始化 Live2D 舞台…');
+  const [status, setStatus] = useState('');
   const [connected, setConnected] = useState(false);
   const [bubble, setBubble] = useState('');
 
   useEffect(() => {
+    if (!stageActive) {
+      setStatus('');
+      setConnected(false);
+      setBubble('');
+      return;
+    }
     if (!canvasRef.current || !containerRef.current) return;
+    setStatus('正在初始化 Live2D 舞台…');
     const engine = new Live2DEngine(canvasRef.current, containerRef.current, {
       onStatus: (s) => setStatus(s),
       onConnected: (c) => setConnected(c),
@@ -39,7 +48,7 @@ export const Live2DPage: React.FC = () => {
       engine.dispose();
       engineRef.current = null;
     };
-  }, []);
+  }, [stageActive]);
 
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -56,6 +65,36 @@ export const Live2DPage: React.FC = () => {
     setInput('');
   };
 
+  if (!stageActive) {
+    return (
+      <div className="p-4 sm:p-6 h-full flex items-center justify-center m-microgrid">
+        <div className="m-card p-7 sm:p-8 max-w-md w-full text-center space-y-5">
+          <div className="w-12 h-12 mx-auto rounded-2xl m-tile flex items-center justify-center">
+            <Sparkles className="w-6 h-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-base font-semibold">Live2D 舞台默认处于关闭状态</h2>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+              为避免空闲时占用浏览器 WebGL 显存及算力，进入本页不会自动加载渲染引擎或模型。需要互动时再手动开启，随时可一键停用释放资源。
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-2 text-[11px] m-mono" style={{ color: 'var(--muted)' }}>
+            <span className="px-2.5 py-1 rounded-full m-tile">WebGL 未启动</span>
+            <span className="px-2.5 py-1 rounded-full m-tile">零后台开销</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStageActive(true)}
+            className="m-btn px-5 py-2.5 text-xs font-medium inline-flex items-center gap-1.5"
+          >
+            <Power className="w-4 h-4" />
+            <span>按需开启 Live2D 舞台</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="p-4 sm:p-5 h-full">
       <div
@@ -67,18 +106,31 @@ export const Live2DPage: React.FC = () => {
           className="absolute inset-0 w-full h-full pointer-events-none"
         />
 
-        {status && (
-          <div
-            className="absolute top-4 left-4 z-10 m-card px-3 py-1.5 text-xs max-w-[65%]"
+        {/* Top Left Power Off & Status */}
+        <div className="absolute top-4 left-4 z-10 flex items-center gap-2 flex-wrap max-w-[65%]">
+          <button
+            type="button"
+            onClick={() => setStageActive(false)}
+            className="m-card px-3 py-1.5 text-xs inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--border-hi)]"
             style={{ backdropFilter: 'blur(10px)' }}
+            title="停止 Live2D 渲染并释放 WebGL 显存"
           >
-            {status}
-          </div>
-        )}
+            <PowerOff className="w-3.5 h-3.5" style={{ color: 'var(--err)' }} />
+            <span>关闭渲染</span>
+          </button>
+          {status && (
+            <div
+              className="m-card px-3 py-1.5 text-xs"
+              style={{ backdropFilter: 'blur(10px)' }}
+            >
+              {status}
+            </div>
+          )}
+        </div>
 
         {bubble && (
           <div
-            className="absolute top-14 left-6 z-10 m-card px-4 py-2.5 text-xs max-w-xs leading-relaxed shadow-lg"
+            className="absolute top-16 left-6 z-10 m-card px-4 py-2.5 text-xs max-w-xs leading-relaxed shadow-lg"
             style={{ backdropFilter: 'blur(12px)' }}
           >
             {bubble}
