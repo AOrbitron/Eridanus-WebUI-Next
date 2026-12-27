@@ -1,0 +1,274 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #f5f6f8;
+  --sidebar: #ffffff;
+  --card: #ffffff;
+  --tile: #f4f5f7;
+  --tile-hover: #ecedf1;
+  --border: rgba(15, 23, 42, 0.08);
+  --border-hi: rgba(15, 23, 42, 0.22);
+  --ink: #14161a;
+  --muted: #6c7381;
+  --solid: #16181d;
+  --solid-fg: #ffffff;
+  --ok: #12b76a;
+  --ok-soft: rgba(18, 183, 106, 0.12);
+  --warn: #d97706;
+  --warn-soft: rgba(217, 119, 6, 0.12);
+  --err: #dc2626;
+  --err-soft: rgba(220, 38, 38, 0.11);
+  --shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  --shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.09);
+  --grid-line: rgba(15, 23, 42, 0.045);
+  --veil: rgba(255, 255, 255, 0.92);
+  --font-sans: "Inter", "PingFang SC", "Segoe UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+
+  /* QQ NT Light */
+  --qq-rail: #eceef2;
+  --qq-list: #ffffff;
+  --qq-chat: #f5f6f7;
+  --qq-panel: #ffffff;
+  --qq-border: #e5e7eb;
+  --qq-hover: #f3f4f6;
+  --qq-active: #e8f3ff;
+  --qq-ink: #1f2329;
+  --qq-muted: #7b818c;
+  --qq-bubble: #ffffff;
+  --qq-self: #0099ff;
+}
+
+[data-theme="dark"] {
+  --bg: #0e1014;
+  --sidebar: #13161c;
+  --card: #171a21;
+  --tile: #1e222b;
+  --tile-hover: #252a36;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-hi: rgba(255, 255, 255, 0.22);
+  --ink: #f2f4f8;
+  --muted: #8b93a5;
+  --solid: #f2f4f8;
+  --solid-fg: #111318;
+  --ok: #32d583;
+  --ok-soft: rgba(50, 213, 131, 0.14);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.14);
+  --err: #f87171;
+  --err-soft: rgba(248, 113, 113, 0.14);
+  --shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 18px 40px rgba(0, 0, 0, 0.45);
+  --grid-line: rgba(255, 255, 255, 0.04);
+  --veil: rgba(14, 16, 20, 0.88);
+
+  /* QQ NT Dark */
+  --qq-rail: #141416;
+  --qq-list: #1b1b1e;
+  --qq-chat: #111113;
+  --qq-panel: #18181b;
+  --qq-border: #2a2a2e;
+  --qq-hover: #252529;
+  --qq-active: #2b2d33;
+  --qq-ink: #eaeaea;
+  --qq-muted: #8e8e93;
+  --qq-bubble: #26262a;
+  --qq-self: #0066cc;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow-x: clip;
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+.m-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+}
+
+.m-tile {
+  background: var(--tile);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.m-btn {
+  background: var(--solid);
+  color: var(--solid-fg);
+  border-radius: 999px;
+  transition: opacity 150ms ease, transform 120ms ease;
+  cursor: pointer;
+}
+.m-btn:hover:not(:disabled) {
+  opacity: 0.88;
+}
+.m-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.m-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.m-btn-ghost {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  transition: background-color 150ms ease, border-color 150ms ease;
+  cursor: pointer;
+}
+.m-btn-ghost:hover:not(:disabled) {
+  background: var(--tile);
+  border-color: var(--border-hi);
+}
+.m-btn-ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.m-input {
+  background: var(--tile);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+.m-input:focus {
+  outline: none;
+  border-color: var(--border-hi);
+  background: var(--card);
+}
+
+.m-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-microgrid {
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--border-hi);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-hi);
+  border-radius: 999px;
+}
+
+.markdown-body {
+  font-size: 0.8125rem;
+  line-height: 1.65;
+  word-break: break-word;
+}
+.markdown-body > *:first-child {
+  margin-top: 0;
+}
+.markdown-body > *:last-child {
+  margin-bottom: 0;
+}
+.markdown-body p {
+  margin: 0.45em 0;
+}
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4 {
+  font-weight: 600;
+  margin: 0.8em 0 0.4em;
+  line-height: 1.35;
+}
+.markdown-body h1 { font-size: 1.15rem; }
+.markdown-body h2 { font-size: 1.05rem; }
+.markdown-body h3 { font-size: 0.95rem; }
+.markdown-body ul,
+.markdown-body ol {
+  margin: 0.45em 0;
+  padding-left: 1.35em;
+}
+.markdown-body ul { list-style-type: disc; }
+.markdown-body ol { list-style-type: decimal; }
+.markdown-body li { margin: 0.2em 0; }
+.markdown-body code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  padding: 0.12em 0.35em;
+  border-radius: 6px;
+  background: var(--tile);
+  border: 1px solid var(--border);
+}
+.markdown-body pre {
+  margin: 0.6em 0;
+  padding: 0.75em 0.9em;
+  border-radius: 10px;
+  background: var(--tile);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+}
+.markdown-body pre code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.markdown-body blockquote {
+  margin: 0.5em 0;
+  padding: 0.2em 0.8em;
+  border-left: 3px solid var(--border-hi);
+  color: var(--muted);
+}
+.markdown-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.6em 0;
+  font-size: 0.75rem;
+}
+.markdown-body th,
+.markdown-body td {
+  border: 1px solid var(--border);
+  padding: 0.35em 0.6em;
+  text-align: left;
+}
+.markdown-body th {
+  background: var(--tile);
+  font-weight: 600;
+}
+.markdown-body a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
