@@ -454,7 +454,7 @@ export const SteppedTocRail: React.FC<SteppedTocRailProps> = ({
     <aside
       ref={asideRef}
       aria-label={title}
-      className="hidden lg:flex flex-col sticky top-6 self-start xl:justify-self-start w-52 min-[1760px]:w-60 shrink-0 max-h-[calc(100vh-6.25rem)] select-none"
+      className="hidden lg:flex flex-col sticky top-6 self-start w-52 min-[1760px]:w-60 shrink-0 max-h-[calc(100vh-6.25rem)] select-none"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2 pb-2.5 pl-1.5 pr-1">

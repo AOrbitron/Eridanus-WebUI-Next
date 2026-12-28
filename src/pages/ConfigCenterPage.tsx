@@ -890,16 +890,10 @@ export const ConfigCenterPage: React.FC = () => {
   const showTocRail = viewMode === 'form' && !loading && tocItems.length > 1;
 
   return (
-    <div className={showTocRail ? 'w-full px-4 sm:px-5 py-4 sm:py-6' : 'p-4 sm:p-6 max-w-5xl mx-auto'}>
-      <div
-        className={
-          showTocRail
-            ? 'flex items-start justify-center gap-5 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(0,50rem)_minmax(13rem,1fr)] min-[1760px]:grid-cols-[minmax(0,1fr)_minmax(0,54rem)_minmax(15rem,1fr)] xl:gap-6 min-[1760px]:gap-8 xl:items-start'
-            : ''
-        }
-      >
-        {showTocRail && <div className="hidden xl:block" aria-hidden="true" />}
-        <div className={`space-y-4 ${showTocRail ? 'flex-1 xl:flex-none min-w-0 w-full max-w-[50rem] min-[1760px]:max-w-[54rem] mx-auto' : 'w-full'}`}>
+    <div className={showTocRail ? 'w-full px-4 sm:px-6 py-4 sm:py-6' : 'p-4 sm:p-6 max-w-5xl mx-auto'}>
+      <div className={showTocRail ? 'flex items-start gap-6' : ''}>
+        <div className={showTocRail ? 'flex-1 min-w-0' : 'w-full'}>
+          <div className={`space-y-4 ${showTocRail ? 'w-full max-w-[52.5rem] min-[1760px]:max-w-[56rem] mx-auto' : 'w-full'}`}>
           {/* Sticky Top Control Bar (Dropdown File Switcher + Search + Save — 100% width for editing!) */}
           <div
             ref={stickyBarRef}
@@ -1156,6 +1150,7 @@ export const ConfigCenterPage: React.FC = () => {
           当前配置文件为空或尚未加载
         </div>
       )}
+          </div>
         </div>
 
         {/* Right Sticky Stepped Progress Rail (replaces top horizontal jump bar) */}
