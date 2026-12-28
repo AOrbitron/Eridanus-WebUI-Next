@@ -19,6 +19,7 @@ import {
   Compass,
   RefreshCw,
   Cpu,
+  Gauge,
   Sparkles,
   FileCode2,
   Terminal,
@@ -38,6 +39,7 @@ interface CliSession {
   cwd: string;
   mode: PermMode;
   model: string;
+  reasoning_effort?: string;
   remote_session_id: string;
   channel_key: string;
   source: string;
@@ -99,6 +101,34 @@ interface LiveRunState {
   files_changed: Array<{ path: string; kind?: string }>;
   retry_warning: string;
   elapsed_sec: number;
+}
+
+interface CodexModelInfo {
+  id: string;
+  display_name: string;
+  is_default?: boolean;
+  default_reasoning_effort?: string;
+  supported_reasoning_efforts?: Array<{ effort: string; description?: string }>;
+}
+
+const CODEX_DEFAULT_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+const CLAUDE_DEFAULT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+const EFFORT_LABELS: Record<string, string> = {
+  '': '默认深度',
+  none: 'none · 关闭思考',
+  minimal: 'minimal · 极低',
+  low: 'low · 低',
+  medium: 'medium · 中',
+  high: 'high · 高',
+  xhigh: 'xhigh · 超高',
+  max: 'max · 极限',
+};
+
+function formatEffortOptionLabel(effort: string, description?: string): string {
+  if (!effort) return EFFORT_LABELS[''];
+  if (EFFORT_LABELS[effort]) return EFFORT_LABELS[effort];
+  return description ? `${effort} · ${description}` : effort;
 }
 
 function fmtTokens(n: number): string {
@@ -177,6 +207,7 @@ export const CliWorkbenchPage: React.FC = () => {
   const [newCwd, setNewCwd] = useState('');
   const [newMode, setNewMode] = useState<PermMode>('full-auto');
   const [newModel, setNewModel] = useState('');
+  const [newEffort, setNewEffort] = useState('');
 
   // Directory browser modal
   const [dirModalTarget, setDirModalTarget] = useState<'new' | 'current' | null>(null);
@@ -220,6 +251,9 @@ export const CliWorkbenchPage: React.FC = () => {
       setBackendStatus(st);
       setNewCwd((prev) => prev || st?.default_cwd || '');
       if (st?.default_mode) setNewMode(st.default_mode);
+      if (typeof st?.default_reasoning_effort === 'string') {
+        setNewEffort((prev) => prev || st.default_reasoning_effort || '');
+      }
     } catch {
       // ignore
     }
@@ -532,10 +566,12 @@ export const CliWorkbenchPage: React.FC = () => {
         cwd: newCwd || undefined,
         mode: newMode,
         model: newModel.trim() || undefined,
+        reasoning_effort: newEffort || undefined,
       });
       const created: CliSession = res.session;
       setNewModalOpen(false);
       setNewModel('');
+      setNewEffort(backendStatus?.default_reasoning_effort || '');
       await loadSessions(false);
       setSelectedId(created.session_id);
       pushToast(`已新建 ${created.provider.toUpperCase()} 会话`, 'success');
@@ -579,6 +615,21 @@ export const CliWorkbenchPage: React.FC = () => {
       pushToast(model ? `已切换模型为 ${model}` : '已恢复 CLI 默认模型', 'success');
     } catch (e: any) {
       pushToast(e?.message || '切换模型失败', 'error');
+    }
+  };
+
+  const handleEffortChange = async (reasoning_effort: string) => {
+    if (!activeSession) return;
+    try {
+      const res = await api.updateCliSession(activeSession.session_id, { reasoning_effort });
+      setActiveSession(res.session);
+      loadSessions(false);
+      pushToast(
+        reasoning_effort ? `思考深度已切换为 ${reasoning_effort}（下一轮生效）` : '已恢复 CLI 默认思考深度',
+        'success',
+      );
+    } catch (e: any) {
+      pushToast(e?.message || '切换思考深度失败', 'error');
     }
   };
 
@@ -663,7 +714,63 @@ export const CliWorkbenchPage: React.FC = () => {
     }
   };
 
-  const codexModels: Array<{ id: string; display_name: string }> = backendStatus?.codex?.models || [];
+  const codexModels: CodexModelInfo[] = backendStatus?.codex?.models || [];
+
+  const getEffortOptions = useCallback(
+    (provider: Provider, modelId: string, currentVal?: string): Array<{ value: string; label: string }> => {
+      const opts: Array<{ value: string; label: string }> = [{ value: '', label: EFFORT_LABELS[''] }];
+      const seen = new Set<string>(['']);
+      if (provider === 'codex') {
+        const matchedModel =
+          codexModels.find((m) => modelId && m.id === modelId) ||
+          (!modelId ? codexModels.find((m) => m.is_default) : undefined);
+        const declared = matchedModel?.supported_reasoning_efforts || [];
+        if (declared.length > 0) {
+          for (const item of declared) {
+            const ev = (item.effort || '').trim();
+            if (ev && !seen.has(ev)) {
+              seen.add(ev);
+              opts.push({ value: ev, label: formatEffortOptionLabel(ev, item.description) });
+            }
+          }
+        } else {
+          const fallback: string[] = backendStatus?.codex?.effort_levels || CODEX_DEFAULT_EFFORTS;
+          for (const ev of fallback) {
+            if (!seen.has(ev)) {
+              seen.add(ev);
+              opts.push({ value: ev, label: formatEffortOptionLabel(ev) });
+            }
+          }
+        }
+      } else {
+        const claudeEfforts: string[] = backendStatus?.claude?.effort_levels || CLAUDE_DEFAULT_EFFORTS;
+        for (const ev of claudeEfforts) {
+          if (!seen.has(ev)) {
+            seen.add(ev);
+            opts.push({ value: ev, label: formatEffortOptionLabel(ev) });
+          }
+        }
+      }
+      if (currentVal && !seen.has(currentVal)) {
+        opts.push({ value: currentVal, label: formatEffortOptionLabel(currentVal) });
+      }
+      return opts;
+    },
+    [codexModels, backendStatus],
+  );
+
+  const activeEffortOptions = useMemo(
+    () =>
+      activeSession
+        ? getEffortOptions(activeSession.provider, activeSession.model || '', activeSession.reasoning_effort || '')
+        : [],
+    [activeSession, getEffortOptions],
+  );
+
+  const newSessionEffortOptions = useMemo(
+    () => getEffortOptions(newProvider, newModel.trim(), newEffort),
+    [newProvider, newModel, newEffort, getEffortOptions],
+  );
 
   return (
     <div className="h-full flex overflow-hidden">
@@ -783,7 +890,7 @@ export const CliWorkbenchPage: React.FC = () => {
                       </div>
                       <div className="text-xs font-medium truncate mt-1.5">{s.title || s.session_id}</div>
                       <div className="text-[11px] truncate mt-0.5 m-mono" style={{ color: 'var(--muted)' }}>
-                        {basename(s.cwd)} · {s.turn_count} 轮 · {fmtTokens(s.total_input_tokens + s.total_output_tokens)} tok
+                        {basename(s.cwd)} · {s.turn_count} 轮{s.reasoning_effort ? ` · ${s.reasoning_effort}` : ''} · {fmtTokens(s.total_input_tokens + s.total_output_tokens)} tok
                       </div>
                     </div>
                     <button
@@ -873,6 +980,27 @@ export const CliWorkbenchPage: React.FC = () => {
                       {activeSession.model || 'CLI 默认'}
                     </span>
                   )}
+                </div>
+
+                {/* Reasoning Effort Selector */}
+                <div
+                  className="inline-flex items-center gap-1.5 m-tile px-2 py-1 rounded-lg text-[11px] max-w-[165px]"
+                  title="切换思考深度（下一轮生效；留空跟随 CLI 默认配置）"
+                >
+                  <Gauge className="w-3 h-3 shrink-0" style={{ color: 'var(--muted)' }} />
+                  <select
+                    value={activeSession.reasoning_effort || ''}
+                    onChange={(e) => handleEffortChange(e.target.value)}
+                    className="bg-transparent focus:outline-none m-mono text-[11px] truncate max-w-[130px] h-5 cursor-pointer"
+                    style={{ color: 'var(--ink)' }}
+                    aria-label="思考深度"
+                  >
+                    {activeEffortOptions.map((opt) => (
+                      <option key={opt.value || 'default'} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <span className="text-[11px] m-mono px-2 py-1 rounded-lg m-tile" style={{ color: 'var(--muted)' }}>
@@ -1399,7 +1527,14 @@ export const CliWorkbenchPage: React.FC = () => {
                     <button
                       key={p}
                       type="button"
-                      onClick={() => setNewProvider(p)}
+                      onClick={() => {
+                        setNewProvider(p);
+                        if (p === 'claude' && (newEffort === 'none' || newEffort === 'minimal')) {
+                          setNewEffort('');
+                        } else if (p === 'codex' && newEffort === 'max') {
+                          setNewEffort('xhigh');
+                        }
+                      }}
                       className={`${newProvider === p ? 'm-btn' : 'm-btn-ghost'} py-2 text-xs font-medium`}
                     >
                       {p === 'codex' ? 'Codex (app-server)' : 'Claude (stream-json)'}
@@ -1457,6 +1592,21 @@ export const CliWorkbenchPage: React.FC = () => {
                   placeholder={newProvider === 'codex' ? '留空或填写 Codex 模型 ID' : '留空或填写 sonnet / opus'}
                   className="w-full m-input px-3 py-1.5 m-mono text-xs"
                 />
+              </div>
+
+              <div className="space-y-1.5">
+                <label style={{ color: 'var(--muted)' }}>思考深度（可选，留空跟随 CLI 默认）</label>
+                <select
+                  value={newEffort}
+                  onChange={(e) => setNewEffort(e.target.value)}
+                  className="w-full m-input px-3 py-1.5 m-mono text-xs cursor-pointer"
+                >
+                  {newSessionEffortOptions.map((opt) => (
+                    <option key={opt.value || 'default'} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 

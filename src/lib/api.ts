@@ -406,11 +406,18 @@ export const api = {
     cwd?: string;
     mode?: 'full-auto' | 'ask' | 'readonly';
     model?: string;
+    reasoning_effort?: string;
     title?: string;
   }) => req<any>('/api/cli/sessions', { method: 'POST', body: JSON.stringify(payload) }),
   updateCliSession: (
     sessionId: string,
-    payload: { cwd?: string; mode?: 'full-auto' | 'ask' | 'readonly'; model?: string; title?: string },
+    payload: {
+      cwd?: string;
+      mode?: 'full-auto' | 'ask' | 'readonly';
+      model?: string;
+      reasoning_effort?: string;
+      title?: string;
+    },
   ) =>
     req<any>(`/api/cli/sessions/${encodeURIComponent(sessionId)}`, {
       method: 'PATCH',
