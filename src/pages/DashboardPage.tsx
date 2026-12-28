@@ -29,6 +29,25 @@ function buildSmoothPath(points: { x: number; y: number }[]): string {
   return d;
 }
 
+function formatCompact(n: number): string {
+  if (!n || n <= 0) return '0';
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 10_000) return `${(n / 1_000).toFixed(1)}k`;
+  return n.toLocaleString();
+}
+
+const MODULE_LABELS: Record<string, string> = {
+  core_reply: '主对话',
+  trigger: '触发判断',
+  impression: '印象槽位',
+  rag_extract: 'RAG 提取',
+  proactive: '主动关怀',
+  follow_up: '主动续聊',
+  audit: '安全审查',
+  qzone: 'QQ 空间',
+  simple_chat: '简易对话',
+};
+
 export const DashboardPage: React.FC = () => {
   const { pushToast } = useAppStore();
   const navigate = useNavigate();
@@ -42,7 +61,7 @@ export const DashboardPage: React.FC = () => {
   const [schedules, setSchedules] = useState<any>(null);
   const [qzone, setQzone] = useState<any>(null);
   const [liveLogs, setLiveLogs] = useState<any[]>([]);
-  const [chartTab, setChartTab] = useState<'messages' | 'funcs'>('messages');
+  const [chartTab, setChartTab] = useState<'messages' | 'funcs' | 'tokens'>('messages');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [rankTab, setRankTab] = useState<'token' | 'signin'>('token');
   const [refreshing, setRefreshing] = useState(false);
@@ -129,16 +148,23 @@ export const DashboardPage: React.FC = () => {
           received: 0,
           sent: 0,
           func_calls: 0,
+          token_prompt: 0,
+          token_completion: 0,
+          token_total: 0,
         }));
   const maxVal = Math.max(
     2,
     ...hourlyRaw.map((h) =>
-      chartTab === 'messages' ? Math.max(Number(h.received || 0), Number(h.sent || 0)) : Number(h.func_calls || 0),
+      chartTab === 'messages'
+        ? Math.max(Number(h.received || 0), Number(h.sent || 0))
+        : chartTab === 'tokens'
+          ? Math.max(Number(h.token_prompt || 0), Number(h.token_completion || 0))
+          : Number(h.func_calls || 0),
     ),
   );
   const chartW = 640;
   const chartH = 160;
-  const padL = 34;
+  const padL = 42;
   const padR = 12;
   const padT = 12;
   const padB = 22;
@@ -150,9 +176,13 @@ export const DashboardPage: React.FC = () => {
   const recvPts = hourlyRaw.map((h, i) => ({ x: toX(i), y: toY(Number(h.received || 0)) }));
   const sentPts = hourlyRaw.map((h, i) => ({ x: toX(i), y: toY(Number(h.sent || 0)) }));
   const funcPts = hourlyRaw.map((h, i) => ({ x: toX(i), y: toY(Number(h.func_calls || 0)) }));
+  const tokPromptPts = hourlyRaw.map((h, i) => ({ x: toX(i), y: toY(Number(h.token_prompt || 0)) }));
+  const tokCompPts = hourlyRaw.map((h, i) => ({ x: toX(i), y: toY(Number(h.token_completion || 0)) }));
   const recvLine = buildSmoothPath(recvPts);
   const sentLine = buildSmoothPath(sentPts);
   const funcLine = buildSmoothPath(funcPts);
+  const tokPromptLine = buildSmoothPath(tokPromptPts);
+  const tokCompLine = buildSmoothPath(tokCompPts);
   const baselineY = padT + plotH;
   const areaOf = (line: string) =>
     line ? `${line} L ${toX(hourlyRaw.length - 1).toFixed(1)} ${baselineY} L ${toX(0).toFixed(1)} ${baselineY} Z` : '';
@@ -161,13 +191,33 @@ export const DashboardPage: React.FC = () => {
   const memPct = Math.round(sys.memory_percent || 0);
   const diskPct = Math.round(sys.disk_percent || 0);
   const cpuPct = Math.round(sys.cpu_percent || 0);
+  const tokUsage = tel?.token_usage || {};
+  const legacyTokens = Number(tel?.legacy_tokens || 0);
+  const tokTotal = Number(tokUsage.total_tokens ?? tel?.total_tokens ?? 0);
+  const tokApi = Number(tokUsage.api_tokens || 0);
+  const tokEst = Number(tokUsage.estimated_tokens || 0);
+  const tokSourceLabel =
+    tokTotal <= 0
+      ? 'API 优先 / 本地估算'
+      : tokApi > 0 && tokEst > 0
+        ? `API ${Math.round((tokApi / tokTotal) * 100)}% · 估算`
+        : tokApi > 0
+          ? '上游 API 精确计数'
+          : '本地算法估算';
 
   const protoTitle = proto
     ? `${proto.protocol_label || proto.protocol_type}${proto.impl_name ? ` · ${proto.impl_name}` : ''}`
     : '正在读取协议端…';
 
   const ranks = basic?.ranks || {};
-  const rankList: any[] = rankTab === 'token' ? ranks.tokenRank || [] : ranks.signInRank || [];
+  const newTopUsers: any[] = tokUsage.top_users || [];
+  const usingLegacyRank = rankTab === 'token' && newTopUsers.length === 0 && (ranks.tokenRank || []).length > 0;
+  const rankList: any[] =
+    rankTab === 'token'
+      ? newTopUsers.length > 0
+        ? newTopUsers
+        : ranks.tokenRank || []
+      : ranks.signInRank || [];
 
   return (
     <div className="p-4 sm:p-6 max-w-[1440px] mx-auto space-y-5">
@@ -296,17 +346,25 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="m-card p-4 space-y-1.5">
-          <div className="text-xs" style={{ color: 'var(--muted)' }}>
-            累计 Token 统计
+        <button
+          type="button"
+          onClick={() => navigate('/users')}
+          className="m-card p-4 space-y-1.5 text-left cursor-pointer hover:border-[var(--border-hi)] transition-colors"
+        >
+          <div className="text-xs flex items-center justify-between gap-2" style={{ color: 'var(--muted)' }}>
+            <span>Token 消耗统计</span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full m-tile m-mono shrink-0">
+              {tokSourceLabel}
+            </span>
           </div>
           <div className="text-2xl font-bold m-mono tracking-tight">
-            {(tel?.total_tokens || 0).toLocaleString()}
+            {tokTotal.toLocaleString()}
           </div>
-          <div className="text-xs m-mono" style={{ color: 'var(--muted)' }}>
-            档案用户 {tel?.total_users ?? basic?.botInfo?.totalUsers ?? 0} 位
+          <div className="text-xs m-mono truncate" style={{ color: 'var(--muted)' }}>
+            今日 {formatCompact(Number(tokUsage.today_total || 0))} · 入 {formatCompact(Number(tokUsage.prompt_tokens || 0))} / 出 {formatCompact(Number(tokUsage.completion_tokens || 0))}
+            {legacyTokens > 0 ? ` · 旧版 ${formatCompact(legacyTokens)}` : ''}
           </div>
-        </div>
+        </button>
 
         <button
           type="button"
@@ -391,6 +449,17 @@ export const DashboardPage: React.FC = () => {
                       <span>发送 {tel?.today_sent ?? 0}</span>
                     </span>
                   </div>
+                ) : chartTab === 'tokens' ? (
+                  <div className="flex items-center gap-3 text-[11px] m-mono" style={{ color: 'var(--muted)' }}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full" style={{ background: '#f59e0b' }} />
+                      <span>输入 {formatCompact(Number(tokUsage.today_prompt || 0))}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full" style={{ background: '#38bdf8' }} />
+                      <span>输出 {formatCompact(Number(tokUsage.today_completion || 0))}</span>
+                    </span>
+                  </div>
                 ) : (
                   <div className="flex items-center gap-2 text-[11px] m-mono" style={{ color: 'var(--muted)' }}>
                     <span className="inline-flex items-center gap-1.5">
@@ -421,6 +490,16 @@ export const DashboardPage: React.FC = () => {
                 >
                   功能调用
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChartTab('tokens');
+                    setHoverIdx(null);
+                  }}
+                  className={`${chartTab === 'tokens' ? 'm-btn' : ''} px-2.5 py-1 rounded-full cursor-pointer`}
+                >
+                  Token 消耗
+                </button>
               </div>
             </div>
 
@@ -443,6 +522,10 @@ export const DashboardPage: React.FC = () => {
                   <linearGradient id="gradFunc" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="#a855f7" stopOpacity="0.24" />
                     <stop offset="100%" stopColor="#a855f7" stopOpacity="0" />
+                  </linearGradient>
+                  <linearGradient id="gradPrompt" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#f59e0b" stopOpacity="0.24" />
+                    <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
                   </linearGradient>
                 </defs>
 
@@ -468,7 +551,7 @@ export const DashboardPage: React.FC = () => {
                         fontSize="10"
                         className="m-mono"
                       >
-                        {val}
+                        {formatCompact(val)}
                       </text>
                     </g>
                   );
@@ -501,6 +584,27 @@ export const DashboardPage: React.FC = () => {
                     />
                     <path
                       d={sentLine}
+                      fill="none"
+                      stroke="#38bdf8"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </>
+                ) : chartTab === 'tokens' ? (
+                  <>
+                    <path d={areaOf(tokPromptLine)} fill="url(#gradPrompt)" />
+                    <path d={areaOf(tokCompLine)} fill="url(#gradSent)" />
+                    <path
+                      d={tokPromptLine}
+                      fill="none"
+                      stroke="#f59e0b"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d={tokCompLine}
                       fill="none"
                       stroke="#38bdf8"
                       strokeWidth="2.2"
@@ -547,6 +651,25 @@ export const DashboardPage: React.FC = () => {
                         <circle
                           cx={sentPts[hoverIdx].x}
                           cy={sentPts[hoverIdx].y}
+                          r="4"
+                          fill="#38bdf8"
+                          stroke="var(--card)"
+                          strokeWidth="1.5"
+                        />
+                      </>
+                    ) : chartTab === 'tokens' ? (
+                      <>
+                        <circle
+                          cx={tokPromptPts[hoverIdx].x}
+                          cy={tokPromptPts[hoverIdx].y}
+                          r="4"
+                          fill="#f59e0b"
+                          stroke="var(--card)"
+                          strokeWidth="1.5"
+                        />
+                        <circle
+                          cx={tokCompPts[hoverIdx].x}
+                          cy={tokCompPts[hoverIdx].y}
                           r="4"
                           fill="#38bdf8"
                           stroke="var(--card)"
@@ -618,12 +741,27 @@ export const DashboardPage: React.FC = () => {
                       <span style={{ color: '#10b981' }}>收 {hourlyRaw[hoverIdx].received || 0}</span>
                       <span style={{ color: '#38bdf8' }}>发 {hourlyRaw[hoverIdx].sent || 0}</span>
                     </>
+                  ) : chartTab === 'tokens' ? (
+                    <>
+                      <span style={{ color: '#f59e0b' }}>入 {Number(hourlyRaw[hoverIdx].token_prompt || 0).toLocaleString()}</span>
+                      <span style={{ color: '#38bdf8' }}>出 {Number(hourlyRaw[hoverIdx].token_completion || 0).toLocaleString()}</span>
+                    </>
                   ) : (
                     <span style={{ color: '#a855f7' }}>调用 {hourlyRaw[hoverIdx].func_calls || 0}</span>
                   )}
                 </div>
               )}
             </div>
+
+            {chartTab === 'tokens' && (tokUsage.by_module?.length > 0 || tokUsage.by_model?.length > 0) && (
+              <div className="pt-2 border-t flex flex-wrap items-center gap-2 text-[11px]" style={{ borderColor: 'var(--border)' }}>
+                {(tokUsage.by_module || []).slice(0, 6).map((m: any) => (
+                  <span key={m.module} className="m-tile px-2.5 py-1 m-mono">
+                    {MODULE_LABELS[m.module] || m.module} · {formatCompact(Number(m.total_tokens || 0))} ({m.calls}次)
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Live Log Stream Preview */}
@@ -677,7 +815,14 @@ export const DashboardPage: React.FC = () => {
           {/* Inherited Token & Sign-in Ranking Card */}
           <div className="m-card p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold">活跃排行</span>
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold">活跃排行</span>
+                {usingLegacyRank && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full m-tile" style={{ color: 'var(--muted)' }}>
+                    旧版 ai_llm 历史
+                  </span>
+                )}
+              </div>
               <div className="m-tile p-0.5 flex text-xs">
                 <button
                   type="button"
@@ -697,10 +842,13 @@ export const DashboardPage: React.FC = () => {
             </div>
             <div className="space-y-2 text-xs">
               {rankList.slice(0, 6).map((item: any, idx: number) => {
-                const name = item.nickname || item.card || item.user_id || `#${idx + 1}`;
+                const name = item.nickname || item.card || `用户 ${item.user_id || idx + 1}`;
+                const isNewToken = rankTab === 'token' && item.total_tokens !== undefined;
                 const val =
                   rankTab === 'token'
-                    ? `${Number(item.ai_token_record || 0).toLocaleString()} tok`
+                    ? isNewToken
+                      ? `${Number(item.total_tokens || 0).toLocaleString()} tok`
+                      : `${Number(item.ai_token_record || 0).toLocaleString()} tok`
                     : `${item.signed_days ?? item.days ?? 0} 天`;
                 return (
                   <div

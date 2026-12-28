@@ -9,6 +9,7 @@ interface LogRow {
   time: string;
   level: string;
   module: string;
+  category?: string;
   message: string;
 }
 
@@ -102,11 +103,18 @@ export const LogsPage: React.FC = () => {
   const filteredLive = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
     return logs.filter((l) => {
-      if (levelFilter !== 'ALL' && l.level !== levelFilter) return false;
+      if (levelFilter === 'FUNC') {
+        if (l.category !== 'func' && !l.message.includes('[FUNC]') && !l.message.includes('调用函数')) return false;
+      } else if (levelFilter === 'SERVER') {
+        if (l.category !== 'server' && !l.message.includes('[SERVER]') && !l.message.includes('WebUI')) return false;
+      } else if (levelFilter !== 'ALL' && l.level !== levelFilter) {
+        return false;
+      }
       if (
         kw &&
         !l.message.toLowerCase().includes(kw) &&
         !l.module.toLowerCase().includes(kw) &&
+        !(l.category || '').toLowerCase().includes(kw) &&
         !l.timestamp.toLowerCase().includes(kw)
       ) {
         return false;
@@ -158,18 +166,23 @@ export const LogsPage: React.FC = () => {
             </button>
           </div>
           {tab === 'live' && (
-            <span
-              className="px-2.5 py-1 rounded-full m-tile m-mono"
-              style={{ color: connected ? 'var(--ok)' : 'var(--warn)' }}
-            >
-              {connected ? (paused ? '已暂停滚屏' : 'SSE 已连接') : '重连中…'}
-            </span>
+            <div className="flex items-center gap-2">
+              <span
+                className="px-2.5 py-1 rounded-full m-tile m-mono"
+                style={{ color: connected ? 'var(--ok)' : 'var(--warn)' }}
+              >
+                {connected ? (paused ? '已暂停滚屏' : 'SSE 已连接') : '重连中…'}
+              </span>
+              <span className="m-mono" style={{ color: 'var(--muted)' }}>
+                {filteredLive.length} / {logs.length} 条
+              </span>
+            </div>
           )}
         </div>
 
         {tab === 'live' ? (
           <div className="flex items-center gap-2 flex-wrap">
-            {['ALL', 'INFO', 'WARNING', 'ERROR'].map((lv) => (
+            {['ALL', 'INFO', 'WARNING', 'ERROR', 'FUNC', 'SERVER'].map((lv) => (
               <button
                 key={lv}
                 type="button"
@@ -279,7 +292,7 @@ export const LogsPage: React.FC = () => {
                     {l.level}
                   </span>
                   <span className="shrink-0 max-w-[160px] truncate" style={{ color: 'var(--muted)' }}>
-                    [{l.module}]
+                    [{l.module}{l.category && l.category !== 'default' ? `:${l.category.toUpperCase()}` : ''}]
                   </span>
                   <span className="whitespace-pre-wrap flex-1">{l.message}</span>
                 </div>

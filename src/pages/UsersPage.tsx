@@ -249,12 +249,23 @@ export const UsersPage: React.FC = () => {
     <div className="p-4 sm:p-6 max-w-[1360px] mx-auto space-y-4 text-sm">
       {/* Summary Strip */}
       {stats && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
           <div className="m-card p-4">
             <div className="text-xs" style={{ color: 'var(--muted)' }}>
               已识别用户档案
             </div>
             <div className="text-2xl font-bold m-mono mt-1">{stats.total_users}</div>
+          </div>
+          <div className="m-card p-4">
+            <div className="text-xs" style={{ color: 'var(--muted)' }}>
+              新版 Token 累计
+            </div>
+            <div className="text-2xl font-bold m-mono mt-1">
+              {Number(stats.total_core_tokens || 0).toLocaleString()}
+            </div>
+            <div className="text-[11px] m-mono mt-0.5" style={{ color: 'var(--muted)' }}>
+              已统计 {stats.with_tokens || 0} 位用户
+            </div>
           </div>
           <div className="m-card p-4">
             <div className="text-xs" style={{ color: 'var(--muted)' }}>
@@ -319,6 +330,7 @@ export const UsersPage: React.FC = () => {
             className="m-input px-3 py-2 text-xs"
           >
             <option value="permission:desc">按权限等级降序</option>
+            <option value="tokens:desc">按 Token 消耗降序</option>
             <option value="slots_count:desc">按记忆槽位数量降序</option>
             <option value="rag_facts_count:desc">按 RAG 事实数量降序</option>
             <option value="signed_days:desc">按签到天数降序</option>
@@ -398,6 +410,7 @@ export const UsersPage: React.FC = () => {
                 <th className="px-4 py-3.5 font-semibold">用户</th>
                 <th className="px-4 py-3.5 font-semibold">城市 / 签到</th>
                 <th className="px-4 py-3.5 font-semibold">权限</th>
+                <th className="px-4 py-3.5 font-semibold">Token 消耗</th>
                 <th className="px-4 py-3.5 font-semibold">记忆槽位</th>
                 <th className="px-4 py-3.5 font-semibold">用户印象（Impression）</th>
                 <th className="px-4 py-3.5 font-semibold">RAG 记忆</th>
@@ -407,13 +420,13 @@ export const UsersPage: React.FC = () => {
             <tbody className="divide-y" style={{ borderColor: 'var(--border)' }}>
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center" style={{ color: 'var(--muted)' }}>
+                  <td colSpan={9} className="py-12 text-center" style={{ color: 'var(--muted)' }}>
                     正在汇总用户档案…
                   </td>
                 </tr>
               ) : users.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center" style={{ color: 'var(--muted)' }}>
+                  <td colSpan={9} className="py-12 text-center" style={{ color: 'var(--muted)' }}>
                     未匹配到任何用户记录
                   </td>
                 </tr>
@@ -467,6 +480,29 @@ export const UsersPage: React.FC = () => {
                         >
                           {pb.label}
                         </span>
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap m-mono">
+                        {Number(u.token_total || 0) > 0 ? (
+                          <div>
+                            <div className="font-semibold text-xs">
+                              {Number(u.token_total).toLocaleString()}
+                            </div>
+                            <div className="text-[10px]" style={{ color: 'var(--muted)' }}>
+                              {Number(u.token_api || 0) > 0 && Number(u.token_estimated || 0) === 0
+                                ? 'API 实测'
+                                : Number(u.token_api || 0) > 0
+                                  ? 'API+估算'
+                                  : '本地估算'}{' '}
+                              · {u.token_calls || 0}次
+                            </div>
+                          </div>
+                        ) : Number(u.legacy_token_record || 0) > 0 ? (
+                          <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                            旧 {Number(u.legacy_token_record).toLocaleString()}
+                          </div>
+                        ) : (
+                          <span style={{ color: 'var(--muted)' }}>0</span>
+                        )}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap m-mono">
                         <span
@@ -620,6 +656,66 @@ export const UsersPage: React.FC = () => {
               </div>
             ) : (
               <div className="flex-1 overflow-y-auto space-y-6 pr-1">
+                {/* Section 0: Per-User Token Usage Ledger (API-first + Local Estimation) */}
+                {(() => {
+                  const tu = detail.token_usage || {};
+                  const totalTok = Number(tu.total_tokens || 0);
+                  const apiTok = Number(tu.api_tokens || 0);
+                  const estTok = Number(tu.estimated_tokens || 0);
+                  const legacyTok = Number(detail.basic?.legacy_token_record || 0);
+                  const srcTag =
+                    totalTok <= 0
+                      ? '尚无新版消耗'
+                      : apiTok > 0 && estTok > 0
+                        ? `API 实测 ${Math.round((apiTok / totalTok) * 100)}% · 本地估算`
+                        : apiTok > 0
+                          ? '上游 API 精确计数'
+                          : '本地算法估算';
+                  return (
+                    <section className="m-tile p-4 space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="font-semibold text-sm">单用户 Token 消耗</span>
+                        <span className="px-2 py-0.5 rounded-full m-card m-mono text-[11px]" style={{ color: 'var(--muted)' }}>
+                          {srcTag}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 m-mono">
+                        <div className="m-card p-2.5">
+                          <div className="text-[11px]" style={{ color: 'var(--muted)' }}>新版累计</div>
+                          <div className="text-base font-bold mt-0.5">{totalTok.toLocaleString()}</div>
+                        </div>
+                        <div className="m-card p-2.5">
+                          <div className="text-[11px]" style={{ color: 'var(--muted)' }}>今日消耗</div>
+                          <div className="text-base font-bold mt-0.5">{Number(tu.today_tokens || 0).toLocaleString()}</div>
+                        </div>
+                        <div className="m-card p-2.5">
+                          <div className="text-[11px]" style={{ color: 'var(--muted)' }}>输入 / 输出</div>
+                          <div className="text-xs font-semibold mt-1">
+                            {Number(tu.prompt_tokens || 0).toLocaleString()} / {Number(tu.completion_tokens || 0).toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="m-card p-2.5">
+                          <div className="text-[11px]" style={{ color: 'var(--muted)' }}>调用次数</div>
+                          <div className="text-base font-bold mt-0.5">{Number(tu.call_count || 0)} 次</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] m-mono" style={{ color: 'var(--muted)' }}>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {tu.last_model && <span>最近模型：{tu.last_model}</span>}
+                          {(tu.by_module || []).map((m: any) => (
+                            <span key={m.module} className="px-2 py-0.5 rounded-full m-card">
+                              {m.module} · {Number(m.total_tokens || 0).toLocaleString()}
+                            </span>
+                          ))}
+                        </div>
+                        {legacyTok > 0 && (
+                          <span>旧版 ai_llm 历史遗留：{legacyTok.toLocaleString()}</span>
+                        )}
+                      </div>
+                    </section>
+                  );
+                })()}
+
                 {/* Section 1: Slots 记忆槽位 */}
                 <section className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
