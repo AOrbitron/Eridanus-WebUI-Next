@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Search,
@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { api, authUrl } from '@/lib/api';
 import { useAppStore } from '@/store/useAppStore';
+import { SteppedTocRail, type TocRailItem } from '@/components/SteppedTocRail';
 
 type FieldKind = 'boolean' | 'integer' | 'float' | 'string' | 'array' | 'object' | 'null';
 
@@ -147,6 +148,7 @@ export const ConfigCenterPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
+  const stickyBarRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     (async () => {
@@ -680,8 +682,8 @@ export const ConfigCenterPage: React.FC = () => {
                 data-yaml-path={path}
                 className={
                   depth === 0
-                    ? 'm-card p-5 sm:p-6 space-y-4'
-                    : 'pt-3 space-y-3.5'
+                    ? 'm-card p-5 sm:p-6 space-y-4 scroll-mt-24'
+                    : 'pt-3 space-y-3.5 scroll-mt-24'
                 }
                 style={
                   isHl
@@ -758,8 +760,8 @@ export const ConfigCenterPage: React.FC = () => {
               data-yaml-path={path}
               className={
                 depth === 0
-                  ? 'm-card p-5 space-y-2.5'
-                  : 'pb-4 border-b last:border-b-0 last:pb-0 space-y-2'
+                  ? 'm-card p-5 space-y-2.5 scroll-mt-24'
+                  : 'pb-4 border-b last:border-b-0 last:pb-0 space-y-2 scroll-mt-24'
               }
               style={{
                 borderColor: isHl ? 'var(--solid)' : 'var(--border)',
@@ -804,18 +806,102 @@ export const ConfigCenterPage: React.FC = () => {
     return [...ordered, ...extras];
   }, [yamlObj, keyOrder]);
 
+  // 生成右侧阶梯进度目录项（顶层分组/字段 depth=0 + 一级嵌套子分组 depth=1）
+  const tocItems = useMemo<TocRailItem[]>(() => {
+    if (!yamlObj || typeof yamlObj !== 'object' || viewMode !== 'form') return [];
+    const list: TocRailItem[] = [];
+    for (const k of rootKeys) {
+      const val = yamlObj[k];
+      list.push({
+        id: `cfg-sec-${k}`,
+        path: k,
+        label: k,
+        depth: 0,
+        hint: comments[k],
+      });
+      if (val && typeof val === 'object' && !Array.isArray(val)) {
+        const subOrdered = keyOrder[k] ? keyOrder[k].filter((sk) => sk in val) : Object.keys(val);
+        const subExtras = Object.keys(val).filter((sk) => !subOrdered.includes(sk));
+        for (const sk of [...subOrdered, ...subExtras]) {
+          const subVal = val[sk];
+          if (subVal && typeof subVal === 'object' && !Array.isArray(subVal)) {
+            const subPath = `${k}.${sk}`;
+            list.push({
+              id: `cfg-sec-${subPath}`,
+              path: subPath,
+              label: sk,
+              depth: 1,
+              hint: comments[subPath],
+            });
+          }
+        }
+      }
+    }
+    return list;
+  }, [yamlObj, rootKeys, keyOrder, comments, viewMode]);
+
+  const getStickyHeaderOffset = useCallback(() => {
+    const bar = stickyBarRef.current;
+    if (!bar) return 96;
+    const barH = bar.getBoundingClientRect().height;
+    // sticky top-2 (8px) + bar height + 16px breathing margin
+    return Math.ceil(barH + 24);
+  }, []);
+
+  const handleTocSelect = (item: TocRailItem) => {
+    // 若点击的分组或其父分组处于折叠状态，先自动展开再平滑滚动
+    const parts = item.path.split('.');
+    const ancestorPaths: string[] = [];
+    for (let i = 1; i <= parts.length; i++) {
+      ancestorPaths.push(parts.slice(0, i).join('.'));
+    }
+    const needExpand = ancestorPaths.some((p) => collapsedGroups[p]);
+    if (needExpand) {
+      setCollapsedGroups((prev) => {
+        const next = { ...prev };
+        ancestorPaths.forEach((p) => {
+          next[p] = false;
+        });
+        return next;
+      });
+    }
+    const scrollToTarget = () => {
+      const el = document.getElementById(item.id);
+      if (!el) return;
+      const mainEl = (el.closest('main') as HTMLElement | null) || (document.querySelector('main') as HTMLElement | null);
+      if (mainEl) {
+        const offset = getStickyHeaderOffset();
+        const mainRect = mainEl.getBoundingClientRect();
+        const elRect = el.getBoundingClientRect();
+        const targetTop = Math.max(0, mainEl.scrollTop + (elRect.top - mainRect.top) - offset);
+        mainEl.scrollTo({ top: targetTop, behavior: 'smooth' });
+      } else {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    };
+    if (needExpand) {
+      window.setTimeout(scrollToTarget, 40);
+    } else {
+      scrollToTarget();
+    }
+  };
+
   const errCount = Object.keys(validationErrors).length;
+  const showTocRail = viewMode === 'form' && !loading && tocItems.length > 1;
 
   return (
-    <div className="p-4 sm:p-6 max-w-5xl mx-auto space-y-4">
-      {/* Sticky Top Control Bar (Dropdown File Switcher + Search + Save — 100% width for editing!) */}
-      <div
-        className="sticky top-2 z-20 m-card p-3 sm:p-3.5 space-y-3"
-        style={{ backdropFilter: 'blur(14px)' }}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Left: Searchable Dropdown File Switcher */}
-          <div className="relative flex-1 min-w-[240px] max-w-md" ref={dropdownRef}>
+    <div className={`p-4 sm:p-6 mx-auto ${showTocRail ? 'max-w-[1360px]' : 'max-w-5xl'}`}>
+      <div className={showTocRail ? 'flex items-start justify-center gap-6 xl:gap-10' : ''}>
+        <div className={`space-y-4 ${showTocRail ? 'flex-1 min-w-0 max-w-4xl' : 'w-full'}`}>
+          {/* Sticky Top Control Bar (Dropdown File Switcher + Search + Save — 100% width for editing!) */}
+          <div
+            ref={stickyBarRef}
+            className="sticky top-2 z-20 m-card p-3 sm:p-3.5 space-y-3"
+            style={{ backdropFilter: 'blur(14px)' }}
+          >
+            <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
+              {/* Left: Searchable Dropdown File Switcher */}
+              <div className="relative flex-1 min-w-[200px] max-w-md" ref={dropdownRef}>
             <button
               type="button"
               onClick={() => setDropdownOpen((o) => !o)}
@@ -890,7 +976,7 @@ export const ConfigCenterPage: React.FC = () => {
           </div>
 
           {/* Right: Mode Toggle + Global Search + Backup + Save */}
-          <div className="flex items-center gap-2 flex-wrap text-xs">
+          <div className="flex items-center gap-1.5 flex-wrap xl:flex-nowrap shrink-0 text-xs">
             <div className="m-tile p-0.5 flex">
               <button
                 type="button"
@@ -1025,31 +1111,6 @@ export const ConfigCenterPage: React.FC = () => {
             )}
           </div>
         )}
-
-        {/* Quick Section Anchor Pills for Long Configs */}
-        {viewMode === 'form' && !loading && rootKeys.length > 1 && (
-          <div
-            className="flex items-center gap-1.5 overflow-x-auto pt-2 border-t text-xs"
-            style={{ borderColor: 'var(--border)' }}
-          >
-            <span className="shrink-0 mr-1" style={{ color: 'var(--muted)' }}>
-              分组跳转：
-            </span>
-            {rootKeys.map((k) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => {
-                  const el = document.getElementById(`cfg-sec-${k}`);
-                  el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }}
-                className="m-tile px-2.5 py-1 m-mono hover:border-[var(--border-hi)] shrink-0 cursor-pointer"
-              >
-                {k}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
       {/* Validation Error Banner */}
@@ -1088,6 +1149,18 @@ export const ConfigCenterPage: React.FC = () => {
           当前配置文件为空或尚未加载
         </div>
       )}
+        </div>
+
+        {/* Right Sticky Stepped Progress Rail (replaces top horizontal jump bar) */}
+        {showTocRail && (
+          <SteppedTocRail
+            items={tocItems}
+            getHeaderOffset={getStickyHeaderOffset}
+            onSelect={handleTocSelect}
+            title="本页目录"
+          />
+        )}
+      </div>
 
       {/* Batch Add Array Modal */}
       {batchPath && (
