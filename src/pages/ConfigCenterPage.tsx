@@ -890,9 +890,16 @@ export const ConfigCenterPage: React.FC = () => {
   const showTocRail = viewMode === 'form' && !loading && tocItems.length > 1;
 
   return (
-    <div className={`p-4 sm:p-6 mx-auto ${showTocRail ? 'max-w-[1360px]' : 'max-w-5xl'}`}>
-      <div className={showTocRail ? 'flex items-start justify-center gap-6 xl:gap-10' : ''}>
-        <div className={`space-y-4 ${showTocRail ? 'flex-1 min-w-0 max-w-4xl' : 'w-full'}`}>
+    <div className={showTocRail ? 'w-full px-4 sm:px-5 py-4 sm:py-6' : 'p-4 sm:p-6 max-w-5xl mx-auto'}>
+      <div
+        className={
+          showTocRail
+            ? 'flex items-start justify-center gap-5 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(0,50rem)_minmax(13rem,1fr)] min-[1760px]:grid-cols-[minmax(0,1fr)_minmax(0,54rem)_minmax(15rem,1fr)] xl:gap-6 min-[1760px]:gap-8 xl:items-start'
+            : ''
+        }
+      >
+        {showTocRail && <div className="hidden xl:block" aria-hidden="true" />}
+        <div className={`space-y-4 ${showTocRail ? 'flex-1 xl:flex-none min-w-0 w-full max-w-[50rem] min-[1760px]:max-w-[54rem] mx-auto' : 'w-full'}`}>
           {/* Sticky Top Control Bar (Dropdown File Switcher + Search + Save — 100% width for editing!) */}
           <div
             ref={stickyBarRef}
@@ -901,7 +908,7 @@ export const ConfigCenterPage: React.FC = () => {
           >
             <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
               {/* Left: Searchable Dropdown File Switcher */}
-              <div className="relative flex-1 min-w-[200px] max-w-md" ref={dropdownRef}>
+              <div className="relative flex-1 min-w-[170px] max-w-md" ref={dropdownRef}>
             <button
               type="button"
               onClick={() => setDropdownOpen((o) => !o)}
