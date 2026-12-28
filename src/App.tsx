@@ -8,6 +8,7 @@ import { SecuritySetupPage } from '@/pages/SecuritySetupPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { MasterChatPage } from '@/pages/MasterChatPage';
 import { WebQQPage } from '@/pages/WebQQPage';
+import { CliWorkbenchPage } from '@/pages/CliWorkbenchPage';
 import { Live2DPage } from '@/pages/Live2DPage';
 import { ModelsPage } from '@/pages/ModelsPage';
 import { PersonasPage } from '@/pages/PersonasPage';
@@ -105,6 +106,7 @@ export const App: React.FC = () => {
           <Route path="dashboard" element={<DashboardPage />} />
           <Route path="chat" element={<MasterChatPage />} />
           <Route path="webqq" element={<WebQQPage />} />
+          <Route path="cli" element={<CliWorkbenchPage />} />
           <Route path="live2d" element={<Live2DPage />} />
           <Route path="live2dchat" element={<Navigate to="/live2d" replace />} />
           <Route path="models" element={<ModelsPage />} />

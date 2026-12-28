@@ -66,11 +66,11 @@ export const DashboardPage: React.FC = () => {
   const [rankTab, setRankTab] = useState<'token' | 'signin'>('token');
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadAll = async () => {
+  const loadAll = async (forceRefresh = false) => {
     setRefreshing(true);
     try {
       const [p, t, b, pe, mo, db, sc, qz, lg] = await Promise.allSettled([
-        api.getProtocolInfo(),
+        api.getProtocolInfo(forceRefresh),
         api.getTelemetry(),
         api.getBasicInfo(false),
         api.getPersonas(),
@@ -227,8 +227,14 @@ export const DashboardPage: React.FC = () => {
           <div className="md:col-span-4 space-y-1 md:border-r md:pr-4" style={{ borderColor: 'var(--border)' }}>
             <div className="text-xs flex items-center justify-between" style={{ color: 'var(--muted)' }}>
               <span>协议端状态</span>
-              <span className="m-mono" style={{ color: proto?.connected ? 'var(--ok)' : 'var(--muted)' }}>
-                {proto?.connected ? `在线 · ${proto.rtt_ms ?? '-'}ms` : '离线'}
+              <span
+                className="m-mono"
+                style={{ color: proto?.connected ? 'var(--ok)' : 'var(--muted)' }}
+                title="复用 Bot 已有连接探测协议端轻量接口（后端 60s 缓存，不向协议端新建独立连接）"
+              >
+                {proto?.connected
+                  ? `${proto.transport_mode || '在线'}${proto.rtt_ms != null ? ` · ${proto.rtt_ms}ms` : ''}`
+                  : '离线'}
               </span>
             </div>
             <div className="text-sm font-bold truncate flex items-center gap-2">
@@ -310,10 +316,10 @@ export const DashboardPage: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={loadAll}
+              onClick={() => loadAll(true)}
               disabled={refreshing}
               className="m-card px-2.5 py-1.5 flex items-center gap-1 cursor-pointer"
-              title="刷新总览"
+              title="刷新总览（强制重新探测协议端）"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             </button>

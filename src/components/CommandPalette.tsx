@@ -8,6 +8,7 @@ const QUICK_ROUTES = [
   { label: '总览', path: '/dashboard', hint: '运行态、协议端遥测、统计曲线' },
   { label: '主人对话', path: '/chat', hint: 'WebUI 虚拟频道对话' },
   { label: 'WebQQ', path: '/webqq', hint: 'QQ NT 实时群聊、缓存历史消息' },
+  { label: 'CLI 工作台', path: '/cli', hint: 'Codex / Claude 实时流式编程、双向审批、中途纠偏' },
   { label: '配置中心', path: '/config', hint: '嵌套 YAML 表单、源码校验、跨文件搜索' },
   { label: '模型快切', path: '/models', hint: '动态拉取上游 /models 热切换' },
   { label: '人设卡', path: '/personas', hint: '文本人设、PNG 角色卡热切换' },

@@ -7,11 +7,11 @@ export const ToastHost: React.FC = () => {
   if (!toasts.length) return null;
 
   return (
-    <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm">
+    <div className="fixed top-16 right-5 z-50 flex flex-col gap-2 max-w-sm pointer-events-none">
       {toasts.map((t) => (
         <div
           key={t.id}
-          className="m-card px-3.5 py-2.5 flex items-center gap-2.5 text-xs shadow-lg"
+          className="m-card px-3.5 py-2.5 flex items-center gap-2.5 text-xs shadow-lg pointer-events-auto"
           style={{ boxShadow: 'var(--shadow-lg)' }}
         >
           {t.type === 'success' && <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: 'var(--ok)' }} />}

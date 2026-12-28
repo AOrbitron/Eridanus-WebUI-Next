@@ -9,6 +9,7 @@ import {
   Cpu,
   UserRoundCog,
   Terminal,
+  TerminalSquare,
   Database,
   Globe,
   CalendarClock,
@@ -64,6 +65,7 @@ const NAV_GROUPS: NavGroup[] = [
       { to: '/dashboard', label: '总览', icon: LayoutGrid },
       { to: '/chat', label: '主人对话', icon: MessageSquare },
       { to: '/webqq', label: 'WebQQ', icon: MessagesSquare },
+      { to: '/cli', label: 'CLI 工作台', icon: TerminalSquare },
     ],
   },
   {
@@ -114,6 +116,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/dashboard': '总览',
   '/chat': '主人对话',
   '/webqq': 'WebQQ',
+  '/cli': 'CLI 工作台',
   '/live2d': 'Live2D 舞台',
   '/models': '模型快切',
   '/personas': '人设卡',
@@ -174,6 +177,7 @@ export const AppLayout: React.FC = () => {
   const accountMenuRef = useRef<HTMLDivElement>(null);
 
   const isWebQQ = location.pathname === '/webqq';
+  const isFullHeightPane = isWebQQ || location.pathname === '/cli';
 
   // 访问折叠分组内的路由时自动展开对应分组
   useEffect(() => {
@@ -215,7 +219,7 @@ export const AppLayout: React.FC = () => {
       }
     };
     loadProto();
-    const timer = window.setInterval(loadProto, 20000);
+    const timer = window.setInterval(loadProto, 60000);
     return () => {
       alive = false;
       window.clearInterval(timer);
@@ -418,7 +422,7 @@ export const AppLayout: React.FC = () => {
               <div className="font-medium truncate">{protoLabel}</div>
               <div className="text-[11px] m-mono truncate" style={{ color: 'var(--muted)' }}>
                 {proto?.connected
-                  ? `${proto.rtt_ms ?? '-'}ms · ${proto.group_count ?? 0}群`
+                  ? `${proto.transport_mode || '在线'} · ${proto.group_count ?? 0}群`
                   : '未连接'}
               </div>
             </div>
@@ -643,7 +647,7 @@ export const AppLayout: React.FC = () => {
           </header>
         )}
 
-        <main className={`flex-1 min-h-0 ${isWebQQ ? 'overflow-hidden' : 'overflow-y-auto'}`}>
+        <main className={`flex-1 min-h-0 ${isFullHeightPane ? 'overflow-hidden' : 'overflow-y-auto'}`}>
           <Outlet />
         </main>
 

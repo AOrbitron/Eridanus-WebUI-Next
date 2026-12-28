@@ -111,7 +111,8 @@ export const api = {
   // Dashboard & Protocol & Telemetry
   getBasicInfo: (systemInfoOnly = false) =>
     req<any>(systemInfoOnly ? '/api/dashboard/basicInfo?systemInfo=1' : '/api/dashboard/basicInfo'),
-  getProtocolInfo: () => req<any>('/api/protocol/info'),
+  getProtocolInfo: (refresh = false) =>
+    req<any>(refresh ? '/api/protocol/info?refresh=1' : '/api/protocol/info'),
   getTelemetry: () => req<any>('/api/stats/telemetry'),
 
   // Dynamic /models
@@ -217,6 +218,16 @@ export const api = {
     }),
   deleteDynamicSchedule: (task_id: string) =>
     req<any>('/api/schedules/dynamic/delete', { method: 'POST', body: JSON.stringify({ task_id }) }),
+  batchToggleDynamicSchedules: (task_ids: string[], active: boolean) =>
+    req<any>('/api/schedules/dynamic/batch_toggle', {
+      method: 'POST',
+      body: JSON.stringify({ task_ids, active }),
+    }),
+  batchDeleteDynamicSchedules: (payload: { task_ids?: string[]; preset?: 'paused_once' | 'all_paused' }) =>
+    req<any>('/api/schedules/dynamic/batch_delete', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   // WebQQ
   getWebQQConversations: () => req<any>('/api/webqq/conversations'),
@@ -385,4 +396,55 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ user_ids, permission }),
     }),
+
+  // Interactive CLI Workbench (Codex app-server / Claude stream-json)
+  getCliStatus: () => req<any>('/api/cli/status'),
+  getCliSessions: (provider?: string) =>
+    req<any>(`/api/cli/sessions${provider ? `?provider=${encodeURIComponent(provider)}` : ''}`),
+  createCliSession: (payload: {
+    provider: 'codex' | 'claude';
+    cwd?: string;
+    mode?: 'full-auto' | 'ask' | 'readonly';
+    model?: string;
+    title?: string;
+  }) => req<any>('/api/cli/sessions', { method: 'POST', body: JSON.stringify(payload) }),
+  updateCliSession: (
+    sessionId: string,
+    payload: { cwd?: string; mode?: 'full-auto' | 'ask' | 'readonly'; model?: string; title?: string },
+  ) =>
+    req<any>(`/api/cli/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteCliSession: (sessionId: string) =>
+    req<any>(`/api/cli/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
+  getCliSessionDetail: (sessionId: string) =>
+    req<any>(`/api/cli/sessions/${encodeURIComponent(sessionId)}/detail`),
+  sendCliPrompt: (sessionId: string, prompt: string, images?: File[]) => {
+    if (images && images.length > 0) {
+      const fd = new FormData();
+      fd.append('prompt', prompt);
+      images.forEach((f) => fd.append('images', f));
+      return req<any>(`/api/cli/sessions/${encodeURIComponent(sessionId)}/send`, {
+        method: 'POST',
+        body: fd,
+      });
+    }
+    return req<any>(`/api/cli/sessions/${encodeURIComponent(sessionId)}/send`, {
+      method: 'POST',
+      body: JSON.stringify({ prompt }),
+    });
+  },
+  interruptCliSession: (sessionId: string) =>
+    req<any>(`/api/cli/sessions/${encodeURIComponent(sessionId)}/interrupt`, { method: 'POST' }),
+  respondCliInteraction: (
+    requestId: string,
+    payload: { decision?: string; answers?: Record<string, string[]>; free_text?: string },
+  ) =>
+    req<any>(`/api/cli/interactions/${encodeURIComponent(requestId)}/respond`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  browseCliDirs: (path = '') =>
+    req<any>(`/api/cli/fs/browse${path ? `?path=${encodeURIComponent(path)}` : ''}`),
 };
