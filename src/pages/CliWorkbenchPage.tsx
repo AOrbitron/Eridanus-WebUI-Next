@@ -968,7 +968,14 @@ export const CliWorkbenchPage: React.FC = () => {
                       className="bg-transparent focus:outline-none m-mono text-[11px] truncate max-w-[155px] h-5"
                       style={{ color: 'var(--ink)' }}
                     >
-                      <option value="">默认模型</option>
+                      <option value="">
+                        {backendStatus?.codex?.default_model
+                          ? `CLI 默认 (${backendStatus.codex.default_model})`
+                          : '默认模型'}
+                      </option>
+                      {activeSession.model && !codexModels.some((m) => m.id === activeSession.model) && (
+                        <option value={activeSession.model}>{activeSession.model} (固定)</option>
+                      )}
                       {codexModels.map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.display_name || m.id}
