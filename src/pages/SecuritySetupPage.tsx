@@ -5,6 +5,7 @@ import { api, setAuthToken } from '@/lib/api';
 import { useAppStore } from '@/store/useAppStore';
 import { GlobalAmbientBackdrop, GlitchSweepOverlay } from '@/components/CanvasEffects';
 import { ToastHost } from '@/components/ToastHost';
+import { BrandMark } from '@/components/BrandMark';
 
 export const SecuritySetupPage: React.FC = () => {
   const { account, theme, toggleTheme, backdrop, glitchPulse, setAuth, pushToast } = useAppStore();
@@ -80,12 +81,7 @@ export const SecuritySetupPage: React.FC = () => {
       {/* Top Bar */}
       <div className="relative z-10 px-6 py-4 flex items-center justify-between text-xs">
         <div className="flex items-center gap-2.5">
-          <img
-            src="/eridanus-logo.png"
-            alt="Eridanus"
-            className="w-8 h-8 rounded-xl object-contain p-0.5 border"
-            style={{ borderColor: 'var(--border)', background: 'var(--tile)' }}
-          />
+          <BrandMark variant="starwing" className="w-8 h-8" />
           <span className="font-bold text-sm">Eridanus 安全引导</span>
         </div>
         <div className="flex items-center gap-2">

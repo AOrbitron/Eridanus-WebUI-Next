@@ -41,6 +41,7 @@ import { GlobalAmbientBackdrop, GlitchSweepOverlay } from './CanvasEffects';
 import { CommandPalette } from './CommandPalette';
 import { ToastHost } from './ToastHost';
 import { ProfileModal } from './ProfileModal';
+import { BrandMark } from './BrandMark';
 
 interface NavItem {
   to: string;
@@ -278,12 +279,7 @@ export const AppLayout: React.FC = () => {
         {/* Brand + Collapse Toggle */}
         <div className="flex items-center justify-between gap-2 px-1 pt-0.5">
           <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src="/eridanus-logo.png"
-              alt="Eridanus"
-              className="w-8 h-8 rounded-xl shrink-0 object-contain p-0.5 border"
-              style={{ borderColor: 'var(--border)', background: 'var(--tile)' }}
-            />
+            <BrandMark variant="starwing" className="w-8 h-8" />
             {!sidebarCollapsed && (
               <div className="min-w-0">
                 <div className="text-sm font-bold tracking-tight truncate">Eridanus</div>
