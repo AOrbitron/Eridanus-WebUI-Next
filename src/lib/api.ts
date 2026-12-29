@@ -116,10 +116,11 @@ export const api = {
   getTelemetry: () => req<any>('/api/stats/telemetry'),
 
   // Dynamic /models
-  getModels: (provider?: string, refresh = false) => {
+  getModels: (provider?: string, refresh = false, localOnly = false) => {
     const q = new URLSearchParams();
     if (provider) q.set('provider', provider);
     if (refresh) q.set('refresh', '1');
+    if (localOnly) q.set('local_only', '1');
     const qs = q.toString();
     return req<any>(`/api/models/list${qs ? `?${qs}` : ''}`);
   },
@@ -152,7 +153,8 @@ export const api = {
     req<string>('/api/diagnosis', { method: 'POST', body: JSON.stringify({ file }) }),
 
   // Database Monitor & Visual CRUD
-  getDbOverview: () => req<any>('/api/db/overview'),
+  getDbOverview: (refresh = false) =>
+    req<any>(refresh ? '/api/db/overview?refresh=1' : '/api/db/overview'),
   getDbTables: (db: string) => req<any>(`/api/db/tables?db=${encodeURIComponent(db)}`),
   getDbRows: (params: {
     db: string;

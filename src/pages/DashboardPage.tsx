@@ -82,29 +82,22 @@ export const DashboardPage: React.FC = () => {
   const loadAll = async (forceRefresh = false) => {
     setRefreshing(true);
     try {
-      const [p, t, b, pe, mo, db, sc, qz, lg] = await Promise.allSettled([
-        api.getProtocolInfo(forceRefresh),
-        api.getTelemetry(),
-        api.getBasicInfo(false),
-        api.getPersonas(),
-        api.getModels(undefined, false),
-        api.getDbOverview(),
-        api.getSchedules(),
-        api.getQZoneOverview(),
-        api.getRecentLogs(8),
+      // 渐进式独立渲染：每个接口一返回立刻刷新对应模块，绝不因单个慢接口拖住整个总览页。
+      // 总览页仅展示当前模型名，传 localOnly=true 避免触发长达 8-15 秒的远端 /v1/models 拉取。
+      await Promise.allSettled([
+        api.getProtocolInfo(forceRefresh).then((val) => {
+          setProto(val);
+          setProtoSyncedAtMs(Date.now());
+        }),
+        api.getTelemetry().then((val) => setTel(val)),
+        api.getModels(undefined, false, true).then((val) => setModelsInfo(val)),
+        api.getPersonas().then((val) => setPersonas(val)),
+        api.getRecentLogs(8).then((val) => setLiveLogs((val.logs || []).slice(-6).reverse())),
+        api.getSchedules().then((val) => setSchedules(val)),
+        api.getQZoneOverview().then((val) => setQzone(val)),
+        api.getDbOverview(forceRefresh).then((val) => setDbOverview(val)),
+        api.getBasicInfo(false).then((val) => setBasic(val)),
       ]);
-      if (p.status === 'fulfilled') {
-        setProto(p.value);
-        setProtoSyncedAtMs(Date.now());
-      }
-      if (t.status === 'fulfilled') setTel(t.value);
-      if (b.status === 'fulfilled') setBasic(b.value);
-      if (pe.status === 'fulfilled') setPersonas(pe.value);
-      if (mo.status === 'fulfilled') setModelsInfo(mo.value);
-      if (db.status === 'fulfilled') setDbOverview(db.value);
-      if (sc.status === 'fulfilled') setSchedules(sc.value);
-      if (qz.status === 'fulfilled') setQzone(qz.value);
-      if (lg.status === 'fulfilled') setLiveLogs((lg.value.logs || []).slice(-6).reverse());
     } finally {
       setRefreshing(false);
     }
@@ -115,15 +108,25 @@ export const DashboardPage: React.FC = () => {
     const clockTimer = window.setInterval(() => {
       setClockMs(Date.now());
     }, 1000);
-    const timer = window.setInterval(async () => {
+    // 遥测每 10s 轮询（仅页面可见时）；数据库总览改为每 60s 刷新一次，避免高频全盘 COUNT(*)
+    const telTimer = window.setInterval(async () => {
+      if (document.visibilityState !== 'visible') return;
       try {
-        const [t, db] = await Promise.all([api.getTelemetry(), api.getDbOverview()]);
+        const t = await api.getTelemetry();
         setTel(t);
+      } catch {
+        // ignore poll error
+      }
+    }, 10000);
+    const dbTimer = window.setInterval(async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const db = await api.getDbOverview(false);
         setDbOverview(db);
       } catch {
         // ignore poll error
       }
-    }, 5000);
+    }, 60000);
 
     const es = new EventSource(authUrl('/api/logs/stream'));
     es.addEventListener('log', (ev) => {
@@ -137,7 +140,8 @@ export const DashboardPage: React.FC = () => {
 
     return () => {
       window.clearInterval(clockTimer);
-      window.clearInterval(timer);
+      window.clearInterval(telTimer);
+      window.clearInterval(dbTimer);
       es.close();
     };
   }, []);
