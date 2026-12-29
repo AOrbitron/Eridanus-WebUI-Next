@@ -36,6 +36,17 @@ function formatCompact(n: number): string {
   return n.toLocaleString();
 }
 
+function formatDuration(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec || 0));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${m % 60}m`;
+  const d = Math.floor(h / 24);
+  return `${d}d ${h % 24}h`;
+}
+
 const MODULE_LABELS: Record<string, string> = {
   core_reply: '主对话',
   trigger: '触发判断',
@@ -65,6 +76,8 @@ export const DashboardPage: React.FC = () => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [rankTab, setRankTab] = useState<'token' | 'signin'>('token');
   const [refreshing, setRefreshing] = useState(false);
+  const [protoSyncedAtMs, setProtoSyncedAtMs] = useState<number>(() => Date.now());
+  const [clockMs, setClockMs] = useState<number>(() => Date.now());
 
   const loadAll = async (forceRefresh = false) => {
     setRefreshing(true);
@@ -80,7 +93,10 @@ export const DashboardPage: React.FC = () => {
         api.getQZoneOverview(),
         api.getRecentLogs(8),
       ]);
-      if (p.status === 'fulfilled') setProto(p.value);
+      if (p.status === 'fulfilled') {
+        setProto(p.value);
+        setProtoSyncedAtMs(Date.now());
+      }
       if (t.status === 'fulfilled') setTel(t.value);
       if (b.status === 'fulfilled') setBasic(b.value);
       if (pe.status === 'fulfilled') setPersonas(pe.value);
@@ -96,6 +112,9 @@ export const DashboardPage: React.FC = () => {
 
   useEffect(() => {
     loadAll();
+    const clockTimer = window.setInterval(() => {
+      setClockMs(Date.now());
+    }, 1000);
     const timer = window.setInterval(async () => {
       try {
         const [t, db] = await Promise.all([api.getTelemetry(), api.getDbOverview()]);
@@ -117,6 +136,7 @@ export const DashboardPage: React.FC = () => {
     });
 
     return () => {
+      window.clearInterval(clockTimer);
       window.clearInterval(timer);
       es.close();
     };
@@ -193,7 +213,12 @@ export const DashboardPage: React.FC = () => {
   const cpuPct = Math.round(sys.cpu_percent || 0);
   const tokUsage = tel?.token_usage || {};
   const legacyTokens = Number(tel?.legacy_tokens || 0);
-  const tokTotal = Number(tokUsage.total_tokens ?? tel?.total_tokens ?? 0);
+  const tokPrompt = Number(tokUsage.prompt_tokens || 0);
+  const tokCompletion = Number(tokUsage.completion_tokens || 0);
+  const tokTotal = Math.max(Number(tokUsage.total_tokens ?? tel?.total_tokens ?? 0), tokPrompt + tokCompletion);
+  const tokTodayPrompt = Number(tokUsage.today_prompt || 0);
+  const tokTodayCompletion = Number(tokUsage.today_completion || 0);
+  const tokTodayTotal = Math.max(Number(tokUsage.today_total || 0), tokTodayPrompt + tokTodayCompletion);
   const tokApi = Number(tokUsage.api_tokens || 0);
   const tokEst = Number(tokUsage.estimated_tokens || 0);
   const tokSourceLabel =
@@ -204,6 +229,22 @@ export const DashboardPage: React.FC = () => {
         : tokApi > 0
           ? '上游 API 精确计数'
           : '本地算法估算';
+
+  const protoBaseSec = Number(proto?.connected_seconds || 0);
+  const protoElapsedSinceSync = Math.max(0, Math.floor((clockMs - protoSyncedAtMs) / 1000));
+  const protoConnectedSec =
+    proto?.connected && (protoBaseSec > 0 || proto?.connected_at)
+      ? protoBaseSec + protoElapsedSinceSync
+      : 0;
+  const protoConnectedSince = proto?.connected_at
+    ? new Date(Number(proto.connected_at) * 1000).toLocaleTimeString('zh-CN', { hour12: false })
+    : '';
+  const protoStatusTitle = proto?.connected
+    ? [
+        protoConnectedSince ? `自 ${protoConnectedSince} 起由后端主进程持续保持连接` : '读取后端主进程真实协议端状态',
+        proto?.rtt_ms != null ? `最近一次正常业务接口被动耗时 ${proto.rtt_ms}ms（前端打开页面不主动探测）` : '前端打开页面不主动发起额外探测',
+      ].join(' · ')
+    : '协议端当前未连接';
 
   const protoTitle = proto
     ? `${proto.protocol_label || proto.protocol_type}${proto.impl_name ? ` · ${proto.impl_name}` : ''}`
@@ -230,10 +271,10 @@ export const DashboardPage: React.FC = () => {
               <span
                 className="m-mono"
                 style={{ color: proto?.connected ? 'var(--ok)' : 'var(--muted)' }}
-                title="复用 Bot 已有连接探测协议端轻量接口（后端 60s 缓存，不向协议端新建独立连接）"
+                title={protoStatusTitle}
               >
                 {proto?.connected
-                  ? `${proto.transport_mode || '在线'}${proto.rtt_ms != null ? ` · ${proto.rtt_ms}ms` : ''}`
+                  ? `${proto.transport_mode || '在线'}${protoConnectedSec > 0 ? ` · 已连 ${formatDuration(protoConnectedSec)}` : ''}`
                   : '离线'}
               </span>
             </div>
@@ -328,7 +369,7 @@ export const DashboardPage: React.FC = () => {
 
       {/* 4 Core Monochrome Telemetry KPI Cards */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="m-card p-4 space-y-1.5">
+        <div className="m-card p-4 flex flex-col justify-between gap-1.5">
           <div className="text-xs" style={{ color: 'var(--muted)' }}>
             今日消息收发
           </div>
@@ -336,11 +377,11 @@ export const DashboardPage: React.FC = () => {
             {((tel?.today_received || 0) + (tel?.today_sent || 0)).toLocaleString()}
           </div>
           <div className="text-xs m-mono" style={{ color: 'var(--muted)' }}>
-            收 {tel?.today_received || 0} · 发 {tel?.today_sent || 0}
+            收 {(tel?.today_received || 0).toLocaleString()} · 发 {(tel?.today_sent || 0).toLocaleString()}
           </div>
         </div>
 
-        <div className="m-card p-4 space-y-1.5">
+        <div className="m-card p-4 flex flex-col justify-between gap-1.5">
           <div className="text-xs" style={{ color: 'var(--muted)' }}>
             今日功能调用
           </div>
@@ -355,10 +396,15 @@ export const DashboardPage: React.FC = () => {
         <button
           type="button"
           onClick={() => navigate('/users')}
-          className="m-card p-4 space-y-1.5 text-left cursor-pointer hover:border-[var(--border-hi)] transition-colors"
+          className="m-card p-4 flex flex-col justify-between gap-1.5 text-left cursor-pointer hover:border-[var(--border-hi)] transition-colors"
+          title={
+            legacyTokens > 0
+              ? `新版累计 ${tokTotal.toLocaleString()}（入 ${tokPrompt.toLocaleString()} / 出 ${tokCompletion.toLocaleString()}）；今日 ${tokTodayTotal.toLocaleString()}（入 ${tokTodayPrompt.toLocaleString()} / 出 ${tokTodayCompletion.toLocaleString()}）；旧版 ai_llm 独立存档 ${legacyTokens.toLocaleString()}`
+              : `累计 ${tokTotal.toLocaleString()}（入 ${tokPrompt.toLocaleString()} / 出 ${tokCompletion.toLocaleString()}）；今日 ${tokTodayTotal.toLocaleString()}（入 ${tokTodayPrompt.toLocaleString()} / 出 ${tokTodayCompletion.toLocaleString()}）`
+          }
         >
           <div className="text-xs flex items-center justify-between gap-2" style={{ color: 'var(--muted)' }}>
-            <span>Token 消耗统计</span>
+            <span>累计 Token 消耗</span>
             <span className="text-[10px] px-1.5 py-0.5 rounded-full m-tile m-mono shrink-0">
               {tokSourceLabel}
             </span>
@@ -366,16 +412,20 @@ export const DashboardPage: React.FC = () => {
           <div className="text-2xl font-bold m-mono tracking-tight">
             {tokTotal.toLocaleString()}
           </div>
-          <div className="text-xs m-mono truncate" style={{ color: 'var(--muted)' }}>
-            今日 {formatCompact(Number(tokUsage.today_total || 0))} · 入 {formatCompact(Number(tokUsage.prompt_tokens || 0))} / 出 {formatCompact(Number(tokUsage.completion_tokens || 0))}
-            {legacyTokens > 0 ? ` · 旧版 ${formatCompact(legacyTokens)}` : ''}
+          <div className="text-[11px] m-mono space-y-0.5 leading-tight" style={{ color: 'var(--muted)' }}>
+            <div className="truncate">
+              累计 入 {formatCompact(tokPrompt)} / 出 {formatCompact(tokCompletion)}
+            </div>
+            <div className="truncate">
+              今日 {formatCompact(tokTodayTotal)}（入 {formatCompact(tokTodayPrompt)} / 出 {formatCompact(tokTodayCompletion)}）
+            </div>
           </div>
         </button>
 
         <button
           type="button"
           onClick={() => navigate('/databases')}
-          className="m-card p-4 space-y-1.5 text-left cursor-pointer hover:border-[var(--border-hi)] transition-colors"
+          className="m-card p-4 flex flex-col justify-between gap-1.5 text-left cursor-pointer hover:border-[var(--border-hi)] transition-colors"
         >
           <div className="text-xs flex items-center justify-between" style={{ color: 'var(--muted)' }}>
             <span>数据库实时总量</span>
