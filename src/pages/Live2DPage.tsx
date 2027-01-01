@@ -18,6 +18,7 @@ export const Live2DPage: React.FC = () => {
   const [input, setInput] = useState('');
   const [status, setStatus] = useState('');
   const [connected, setConnected] = useState(false);
+  const [chatMode, setChatMode] = useState<'private' | 'group'>('private');
   const [bubble, setBubble] = useState('');
 
   useEffect(() => {
@@ -32,6 +33,7 @@ export const Live2DPage: React.FC = () => {
     const engine = new Live2DEngine(canvasRef.current, containerRef.current, {
       onStatus: (s) => setStatus(s),
       onConnected: (c) => setConnected(c),
+      onChatModeChange: (m) => setChatMode(m),
       onHistory: (updater) => setHistory((prev) => updater(prev)),
       onBubble: (text) => {
         setBubble(text);
@@ -167,21 +169,36 @@ export const Live2DPage: React.FC = () => {
           }}
         >
           <div
-            className="px-4 py-3 border-b flex items-center justify-between text-xs"
+            className="px-4 py-3 border-b flex items-center justify-between gap-2 text-xs"
             style={{ borderColor: 'var(--border)' }}
           >
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <span
-                className="w-2 h-2 rounded-full"
+                className="w-2 h-2 rounded-full shrink-0"
                 style={{ background: connected ? 'var(--ok)' : 'var(--warn)' }}
               />
-              <span className="font-semibold">Live2D 对话</span>
-              <span style={{ color: 'var(--muted)' }}>{connected ? '已连接' : '连接中…'}</span>
+              <span className="font-semibold truncate">Live2D 对话</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = chatMode === 'private' ? 'group' : 'private';
+                  engineRef.current?.setChatMode(next);
+                  setChatMode(next);
+                }}
+                className="px-2 py-0.5 rounded-full m-tile text-[11px] cursor-pointer shrink-0"
+                title={
+                  chatMode === 'private'
+                    ? '当前私聊模式（共享 QQ 私聊记忆），点击切为群聊模拟'
+                    : '当前群聊模拟（879886836），点击切回私聊模式'
+                }
+              >
+                {chatMode === 'private' ? '私聊 · QQ 记忆' : '群聊模拟'}
+              </button>
             </div>
             <button
               type="button"
               onClick={() => setHistory([])}
-              className="w-7 h-7 rounded-lg m-tile flex items-center justify-center cursor-pointer"
+              className="w-7 h-7 rounded-lg m-tile flex items-center justify-center cursor-pointer shrink-0"
               title="清空当前显示"
             >
               <Trash2 className="w-3.5 h-3.5" />

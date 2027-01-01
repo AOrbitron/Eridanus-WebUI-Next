@@ -29,6 +29,7 @@ export interface EngineCallbacks {
   onHistory: (updater: (prev: HistoryItem[]) => HistoryItem[]) => void;
   onConnected: (connected: boolean) => void;
   onConfigLoaded?: (cfg: any) => void;
+  onChatModeChange?: (mode: 'private' | 'group') => void;
 }
 
 const HISTORY_MAX = 300;
@@ -90,6 +91,8 @@ export class Live2DEngine {
   private audioPlaying = false;
 
   private ws: WebSocket | null = null;
+  private chatMode: 'private' | 'group' = 'private';
+  private recentBotFrames: Map<string, number> = new Map();
   private tickerFn: any = null;
   private resizeObserver: ResizeObserver | null = null;
   private disposed = false;
@@ -119,6 +122,9 @@ export class Live2DEngine {
         return;
       }
       this.config = await resp.json();
+      const cfgMode = this.config?.interaction?.chat_mode === 'group' ? 'group' : 'private';
+      this.chatMode = cfgMode;
+      this.cb.onChatModeChange?.(cfgMode);
       this.cb.onConfigLoaded?.(this.config);
       this.scale = (this.config.window && this.config.window.scale) || 0.18;
       if (Array.isArray(this.config.lip_sync_parameter_ids) && this.config.lip_sync_parameter_ids.length) {
@@ -633,20 +639,44 @@ export class Live2DEngine {
     const params = (m && m.params) || {};
     switch (m && m.action) {
       case 'send_group_msg':
+      case 'send_private_msg':
         return Array.isArray(params.message) ? params.message : [];
-      case 'send_group_forward_msg': {
+      case 'send_group_forward_msg':
+      case 'send_private_forward_msg': {
         const out: any[] = [];
         for (const node of params.messages || []) {
-          const content = node && node.data && node.data.content;
+          const content = (node && node.data && node.data.content) || (node && node.content);
           if (Array.isArray(content)) out.push(...content);
+          else if (typeof content === 'string' && content.trim()) out.push({ type: 'text', data: { text: content } });
         }
         return out;
       }
       case 'upload_group_file':
-        return [{ type: 'file', data: { file: params.file || params.url, name: params.name || '' } }];
+      case 'upload_private_file':
+        return [{ type: 'file', data: { file: params.file || params.url, name: params.name || params.file_name || '' } }];
       default:
         return [];
     }
+  }
+
+  private isDuplicateBotFrame(m: any, segs: any[]): boolean {
+    const now = Date.now();
+    for (const [k, ts] of this.recentBotFrames.entries()) {
+      if (now - ts > 5000) this.recentBotFrames.delete(k);
+    }
+    const key = m && m.echo ? `e:${m.echo}` : `s:${JSON.stringify(segs)}`;
+    if (this.recentBotFrames.has(key)) return true;
+    this.recentBotFrames.set(key, now);
+    return false;
+  }
+
+  getChatMode(): 'private' | 'group' {
+    return this.chatMode;
+  }
+
+  setChatMode(mode: 'private' | 'group') {
+    this.chatMode = mode === 'group' ? 'group' : 'private';
+    this.cb.onChatModeChange?.(this.chatMode);
   }
 
   private segmentsToBuckets(segments: any[]) {
@@ -762,11 +792,23 @@ export class Live2DEngine {
         } catch (err) {
           return;
         }
-        if (!frame || !frame.message) return;
-        const m = frame.message;
-        if (Array.isArray(m)) return; // 其它客户端的用户消息，忽略
+        if (!frame || typeof frame !== 'object') return;
+        if (frame.action === 'pong' || frame.action === 'ping') return;
+        if (frame.action === 'live2d_control') {
+          const p = frame.params || {};
+          if (p.reset_expression) this.applyExpression('');
+          if (p.expression) this.applyExpression(p.expression);
+          if (p.motion) this.playMotion(p.motion);
+          return;
+        }
+        const m = frame.action ? frame : frame.message;
+        if (!m || Array.isArray(m) || typeof m !== 'object') return;
+        const src = String(m.adapter_source || frame.adapter_source || '').toLowerCase();
+        if (src === 'telegram' || src === 'android') return;
+        const params = m.params || {};
+        if (params.group_id !== undefined && params.group_id !== null && Number(params.group_id) !== 879886836) return;
         const segs = this.extractBotSegments(m);
-        if (segs.length) this.renderBotSegments(segs);
+        if (segs.length && !this.isDuplicateBotFrame(m, segs)) this.renderBotSegments(segs);
       };
       ws.onclose = () => {
         this.cb.onConnected(false);
@@ -783,18 +825,17 @@ export class Live2DEngine {
     connect();
   }
 
-  /** 发送用户消息；返回是否成功入队。*/
+  /** 发送用户消息；默认走私聊模式（共享 QQ 私聊记忆），群聊模式自动附带 @Bot。*/
   sendChat(text: string): boolean {
     const t = (text || '').trim();
     if (!t) return false;
     const ws = this.ws;
     if (!ws || ws.readyState !== WebSocket.OPEN) return false;
-    // 与 WebUI 前端一致：msg_id + @机器人(qq=1000000 命中 mai_reply「被@必回」) + 文本
-    const payload = [
-      { msg_id: Date.now() },
-      { type: 'at', data: { qq: '1000000', name: 'Eridanus' } },
-      { type: 'text', data: { text: t } },
-    ];
+    const meta = { msg_id: Date.now(), chat_mode: this.chatMode, live2d: true };
+    const payload =
+      this.chatMode === 'group'
+        ? [meta, { type: 'at', data: { qq: '1000000', name: 'Eridanus' } }, { type: 'text', data: { text: t } }]
+        : [meta, { type: 'text', data: { text: t } }];
     ws.send(JSON.stringify(payload));
     this.addHistory('user', 'text', t);
     return true;
@@ -815,6 +856,15 @@ export class Live2DEngine {
         } catch (e) {
           continue;
         }
+        const recMode =
+          rec.chat_mode === 'private' || rec.chat_mode === 'group'
+            ? rec.chat_mode
+            : ['send_private_msg', 'send_private_forward_msg', 'upload_private_file'].includes(
+                String(rec.message?.action || '').toLowerCase(),
+              )
+              ? 'private'
+              : 'group';
+        if (recMode !== this.chatMode) continue;
         for (const it of this.messageToHistoryItems(rec.message)) {
           it.ts = rec.message_id || 0;
           items.push(it);

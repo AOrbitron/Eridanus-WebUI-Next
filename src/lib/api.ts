@@ -325,13 +325,18 @@ export const api = {
   importYamlZip: (file: string) =>
     req<any>('/api/tools/import_yaml', { method: 'POST', body: JSON.stringify({ file }) }),
 
-  // Master Chat (Legacy compatible)
+  // Master Chat (Private-first + Group simulation)
   getChatHistory: (start = 0, end = 999999) =>
     req<any>(`/api/chat/get_history?start=${start}&end=${end}`),
-  delChatHistory: (msgId?: string | number) =>
-    req<any>(msgId ? `/api/chat/del_history?msg_id=${msgId}` : '/api/chat/del_history', {
+  delChatHistory: (msgId?: string | number, chatMode?: 'private' | 'group') => {
+    const q = new URLSearchParams();
+    if (msgId !== undefined && msgId !== null && msgId !== '') q.set('msg_id', String(msgId));
+    if (chatMode) q.set('chat_mode', chatMode);
+    const qs = q.toString();
+    return req<any>(`/api/chat/del_history${qs ? `?${qs}` : ''}`, {
       method: 'POST',
-    }),
+    });
+  },
   uploadChatFile: (formData: FormData) =>
     req<any>('/api/chat/uploadFile', { method: 'POST', body: formData }),
   getMusicInfo: (type: string, id?: string | number) =>

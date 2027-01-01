@@ -8,24 +8,75 @@ import {
   Music2,
   File as FileIcon,
   MessageSquareText,
+  User,
+  Users,
   X,
 } from 'lucide-react';
 import { api, authUrl, resolveMediaSrc, wsUrl } from '@/lib/api';
 import { useAppStore } from '@/store/useAppStore';
 
+type ChatMode = 'private' | 'group';
+
+const CHAT_MODE_KEY = 'eridanus_master_chat_mode';
+const PRIVATE_ACTIONS = new Set(['send_private_msg', 'send_private_forward_msg', 'upload_private_file']);
+const GROUP_ACTIONS = new Set(['send_group_msg', 'send_group_forward_msg', 'upload_group_file']);
+
 interface ChatMsg {
   role: 'start' | 'end';
   message_id: number;
   message: any;
+  chat_mode?: ChatMode;
+  source?: string;
   replyContent?: string | null;
+}
+
+function inferMsgMode(msg: ChatMsg): ChatMode {
+  if (msg.chat_mode === 'private' || msg.chat_mode === 'group') return msg.chat_mode;
+  const action = String(msg.message?.action || '').toLowerCase();
+  if (PRIVATE_ACTIONS.has(action)) return 'private';
+  if (GROUP_ACTIONS.has(action)) return 'group';
+  if (msg.message?.message_type === 'private') return 'private';
+  if (msg.message?.message_type === 'group') return 'group';
+  return 'group';
 }
 
 function extractSegs(msg: ChatMsg): any[] {
   if (Array.isArray(msg.message)) return msg.message.filter((x) => x && x.type);
-  const inner = msg.message?.params?.message;
+  const action = String(msg.message?.action || '').toLowerCase();
+  const params = msg.message?.params || {};
+  if (action === 'send_private_forward_msg' || action === 'send_group_forward_msg') {
+    const nodes = Array.isArray(params.messages) ? params.messages : [];
+    return nodes.length ? [{ type: 'forward', data: { content: nodes } }] : [];
+  }
+  if (action === 'upload_private_file' || action === 'upload_group_file') {
+    const file = params.file || params.url || '';
+    if (!file) return [];
+    return [{ type: 'file', data: { file, name: params.name || params.file_name || '' } }];
+  }
+  const inner = params.message;
   if (Array.isArray(inner)) return inner;
   if (typeof inner === 'string') return [{ type: 'text', data: { text: inner } }];
   return [];
+}
+
+function formatForwardNodeText(node: any): string {
+  if (typeof node === 'string') return node;
+  const content = node?.data?.content ?? node?.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((seg: any) => {
+        if (typeof seg === 'string') return seg;
+        if (seg?.type === 'text') return String(seg.data?.text || '');
+        if (seg?.type === 'image') return '[图片]';
+        if (seg?.type === 'mface') return String(seg.data?.summary || '[表情]');
+        if (seg?.type === 'file') return `[文件] ${seg.data?.name || ''}`.trim();
+        return '';
+      })
+      .filter(Boolean)
+      .join('');
+  }
+  return JSON.stringify(node, null, 2);
 }
 
 const ChatImage: React.FC<{ src: string; alt?: string; onZoom: (s: string) => void }> = ({
@@ -112,6 +163,15 @@ const MusicCard: React.FC<{ data: any }> = ({ data }) => {
 
 export const MasterChatPage: React.FC = () => {
   const { backdrop, setBackdrop, pushToast } = useAppStore();
+  const [chatMode, setChatMode] = useState<ChatMode>(() => {
+    try {
+      const saved = localStorage.getItem(CHAT_MODE_KEY);
+      if (saved === 'private' || saved === 'group') return saved;
+    } catch {
+      // ignore
+    }
+    return 'private';
+  });
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [connected, setConnected] = useState(false);
   const [isAt, setIsAt] = useState(true);
@@ -123,6 +183,15 @@ export const MasterChatPage: React.FC = () => {
   const wsRef = useRef<WebSocket | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const switchMode = (mode: ChatMode) => {
+    setChatMode(mode);
+    try {
+      localStorage.setItem(CHAT_MODE_KEY, mode);
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -159,20 +228,48 @@ export const MasterChatPage: React.FC = () => {
       ws.onmessage = (ev) => {
         try {
           const data = JSON.parse(ev.data);
-          if (!data || data.action === 'pong' || data.action === 'live2d_control') return;
-          if (!data.message && !data.action) return;
+          if (!data || data.action === 'pong' || data.action === 'ping' || data.action === 'live2d_control') return;
+          const src = String(data.adapter_source || '').toLowerCase();
+          if (src === 'telegram') return;
 
           if (data.action && data.params) {
-            // Only show WebUI virtual group (879886836) or private replies
-            const gid = data.params.group_id;
-            if (gid && Number(gid) !== 879886836) return;
+            const act = String(data.action).toLowerCase();
+            const isPriv = PRIVATE_ACTIONS.has(act);
+            const isGrp = GROUP_ACTIONS.has(act);
+            if (!isPriv && !isGrp) return;
+            if (isGrp) {
+              const gid = data.params.group_id;
+              if (gid !== undefined && gid !== null && Number(gid) !== 879886836) return;
+            }
+            const uidStr = String(data.params.user_id || '');
+            if (isPriv && uidStr.startsWith('11111')) return;
             const msgId = Date.now() + Math.floor(Math.random() * 100);
-            const next: ChatMsg = { role: 'start', message_id: msgId, message: data };
+            const next: ChatMsg = {
+              role: 'start',
+              message_id: msgId,
+              chat_mode: isPriv ? 'private' : 'group',
+              source: src || 'webui',
+              message: data,
+            };
             setMessages((prev) => [...prev, next]);
+          } else if (data.post_type === 'message' && data.message) {
+            const evMode: ChatMode = data.message_type === 'private' ? 'private' : 'group';
+            if (evMode === 'group' && Number(data.group_id) !== 879886836) return;
+            const next: ChatMsg = {
+              role: 'end',
+              message_id: data.message_id || Date.now(),
+              chat_mode: evMode,
+              source: src || 'webui',
+              message: data.message,
+            };
+            setMessages((prev) =>
+              prev.some((x) => x.message_id === next.message_id) ? prev : [...prev, next],
+            );
           } else if (data.message) {
             const next: ChatMsg = {
               role: Array.isArray(data.message) ? 'end' : 'start',
               message_id: data.message_id || Date.now(),
+              chat_mode: data.chat_mode === 'private' ? 'private' : 'group',
               message: data.message,
             };
             setMessages((prev) =>
@@ -199,9 +296,11 @@ export const MasterChatPage: React.FC = () => {
     };
   }, []);
 
+  const visibleMessages = messages.filter((m) => inferMsgMode(m) === chatMode);
+
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'auto' });
-  }, [messages.length]);
+  }, [visibleMessages.length, chatMode]);
 
   const sendPayload = (content: string, type: 'text' | 'image' | 'file' = 'text') => {
     if (!content.trim()) return;
@@ -212,13 +311,16 @@ export const MasterChatPage: React.FC = () => {
     }
     const id = Date.now();
     const payload: any[] = [
-      { msg_id: id },
+      { msg_id: id, chat_mode: chatMode },
       { type, data: type === 'text' ? { text: content } : { file: content } },
     ];
-    if (isAt) {
+    if (chatMode === 'group' && isAt) {
       payload.splice(1, 0, { type: 'at', data: { qq: '1000000', name: 'Eridanus' } });
     }
-    setMessages((prev) => [...prev, { role: 'end', message_id: id, message: payload }]);
+    setMessages((prev) => [
+      ...prev,
+      { role: 'end', message_id: id, chat_mode: chatMode, source: 'webui', message: payload.slice(1) },
+    ]);
     ws.send(JSON.stringify(payload));
     if (type === 'text') setInput('');
   };
@@ -245,11 +347,12 @@ export const MasterChatPage: React.FC = () => {
   };
 
   const handleClear = async () => {
-    if (!window.confirm('确定清空全部 WebUI 聊天历史记录？')) return;
+    const modeLabel = chatMode === 'private' ? '私聊' : '群聊模拟';
+    if (!window.confirm(`确定清空当前「${modeLabel}」历史记录？（不会删除 QQ 侧 RAG 长期记忆）`)) return;
     try {
-      const res = await api.delChatHistory();
-      pushToast(res.message || '历史记录已清空', 'success');
-      setMessages([]);
+      const res = await api.delChatHistory(undefined, chatMode);
+      pushToast(res.message || `${modeLabel}历史记录已清空`, 'success');
+      setMessages((prev) => prev.filter((m) => inferMsgMode(m) !== chatMode));
     } catch (e: any) {
       pushToast(e.message || '清空失败', 'error');
     }
@@ -322,19 +425,51 @@ export const MasterChatPage: React.FC = () => {
     return null;
   };
 
-  const isEmpty = messages.length === 0;
+  const isEmpty = visibleMessages.length === 0;
+  const quickPrompts = chatMode === 'private'
+    ? ['在干嘛呀', '今天过得怎么样', '/status']
+    : ['帮助', '/status', '讲个笑话'];
 
   return (
     <div className="relative h-full w-full flex flex-col overflow-hidden">
       {/* Top Floating Controls */}
-      <div className="relative z-10 px-5 pt-3.5 flex items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2">
+      <div className="relative z-10 px-5 pt-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="m-card p-1 flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => switchMode('private')}
+              className={`${chatMode === 'private' ? 'm-btn' : ''} px-2.5 py-1 rounded-full cursor-pointer inline-flex items-center gap-1.5 transition-colors`}
+              style={chatMode === 'private' ? undefined : { background: 'transparent', color: 'var(--muted)' }}
+              title="走私聊通道，直接共享 QQ 私聊 RAG 记忆及上下文"
+            >
+              <User className="w-3.5 h-3.5" />
+              <span>私聊模式</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('group')}
+              className={`${chatMode === 'group' ? 'm-btn' : ''} px-2.5 py-1 rounded-full cursor-pointer inline-flex items-center gap-1.5 transition-colors`}
+              style={chatMode === 'group' ? undefined : { background: 'transparent', color: 'var(--muted)' }}
+              title="模拟虚拟群 879886836，适合测试仅在群聊生效的功能指令"
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>群聊模拟</span>
+            </button>
+          </div>
+
           <span className="m-card px-3 py-1.5 inline-flex items-center gap-1.5">
             <span
               className="w-2 h-2 rounded-full"
               style={{ background: connected ? 'var(--ok)' : 'var(--warn)' }}
             />
-            <span>{connected ? '虚拟频道 879886836 已连接' : '连接中…'}</span>
+            <span>
+              {connected
+                ? chatMode === 'private'
+                  ? '共享 QQ 私聊记忆'
+                  : '虚拟频道 879886836'
+                : '连接中…'}
+            </span>
           </span>
           {!isEmpty && (
             <button
@@ -342,7 +477,7 @@ export const MasterChatPage: React.FC = () => {
               onClick={handleClear}
               className="m-card px-2.5 py-1.5 inline-flex items-center gap-1 cursor-pointer"
               style={{ color: 'var(--muted)' }}
-              title="清空聊天记录"
+              title="清空当前模式聊天记录"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">清空历史</span>
@@ -379,9 +514,16 @@ export const MasterChatPage: React.FC = () => {
               background: 'radial-gradient(ellipse at center, var(--veil) 40%, transparent 80%)',
             }}
           >
-            <h2 className="text-2xl sm:text-3xl font-light tracking-tight text-center">
-              今天想聊点什么？
-            </h2>
+            <div className="text-center space-y-1.5">
+              <h2 className="text-2xl sm:text-3xl font-light tracking-tight">
+                {chatMode === 'private' ? '今天想聊点什么？' : '群聊功能模拟 · 879886836'}
+              </h2>
+              <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                {chatMode === 'private'
+                  ? '当前为私聊通道，和 QQ 私聊、Live2D 桌宠、Android 伴侣共享同一套私聊 RAG 记忆'
+                  : '当前为虚拟群聊通道，适合测试仅在群内触发的插件指令及 @Bot 响应'}
+              </p>
+            </div>
 
             <div className="w-full m-card p-3.5 space-y-3" style={{ backdropFilter: 'blur(12px)' }}>
               <textarea
@@ -394,7 +536,7 @@ export const MasterChatPage: React.FC = () => {
                     sendPayload(input, 'text');
                   }
                 }}
-                placeholder="向 Eridanus 发送消息或指令…"
+                placeholder={chatMode === 'private' ? '向 Eridanus 发送私聊消息…' : '向虚拟群 879886836 发送测试消息或指令…'}
                 className="w-full bg-transparent text-sm focus:outline-none resize-none"
                 style={{ color: 'var(--ink)' }}
               />
@@ -410,13 +552,15 @@ export const MasterChatPage: React.FC = () => {
                   >
                     <Paperclip className="w-4 h-4" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsAt((v) => !v)}
-                    className={`${isAt ? 'm-btn' : 'm-btn-ghost'} px-2.5 py-1 text-[11px] m-mono`}
-                  >
-                    @Bot {isAt ? '开' : '关'}
-                  </button>
+                  {chatMode === 'group' && (
+                    <button
+                      type="button"
+                      onClick={() => setIsAt((v) => !v)}
+                      className={`${isAt ? 'm-btn' : 'm-btn-ghost'} px-2.5 py-1 text-[11px] m-mono`}
+                    >
+                      @Bot {isAt ? '开' : '关'}
+                    </button>
+                  )}
                 </div>
                 <div className="flex items-center gap-2.5" style={{ color: 'var(--muted)' }}>
                   <span className="hidden sm:inline text-[11px] m-mono">↵ 发送 · ⇧↵ 换行</span>
@@ -434,7 +578,7 @@ export const MasterChatPage: React.FC = () => {
             </div>
 
             <div className="flex flex-wrap justify-center gap-2 text-xs">
-              {['帮助', '/status', '讲个笑话'].map((cmd) => (
+              {quickPrompts.map((cmd) => (
                 <button
                   key={cmd}
                   type="button"
@@ -450,7 +594,7 @@ export const MasterChatPage: React.FC = () => {
       ) : (
         <>
           <div className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-8 py-4 space-y-3.5 max-w-4xl mx-auto w-full text-xs">
-            {messages.map((m, idx) => {
+            {visibleMessages.map((m, idx) => {
               const isUser = m.role === 'end';
               const segs = extractSegs(m);
               if (!segs.length) return null;
@@ -489,20 +633,22 @@ export const MasterChatPage: React.FC = () => {
               >
                 <Paperclip className="w-4 h-4" />
               </button>
-              <button
-                type="button"
-                onClick={() => setIsAt((v) => !v)}
-                className={`${isAt ? 'm-btn' : 'm-btn-ghost'} px-2.5 py-1 text-[11px] m-mono shrink-0`}
-              >
-                @Bot
-              </button>
+              {chatMode === 'group' && (
+                <button
+                  type="button"
+                  onClick={() => setIsAt((v) => !v)}
+                  className={`${isAt ? 'm-btn' : 'm-btn-ghost'} px-2.5 py-1 text-[11px] m-mono shrink-0`}
+                >
+                  @Bot
+                </button>
+              )}
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') sendPayload(input, 'text');
                 }}
-                placeholder="输入消息，Enter 发送…"
+                placeholder={chatMode === 'private' ? '输入私聊消息，Enter 发送…' : '输入群聊模拟消息，Enter 发送…'}
                 className="flex-1 bg-transparent px-2 py-1 text-sm focus:outline-none"
                 style={{ color: 'var(--ink)' }}
               />
@@ -550,9 +696,16 @@ export const MasterChatPage: React.FC = () => {
             </div>
             <div className="flex-1 overflow-y-auto space-y-2">
               {forwardNodes.map((n, i) => (
-                <pre key={i} className="m-tile p-3 m-mono whitespace-pre-wrap break-all m-0">
-                  {typeof n === 'string' ? n : JSON.stringify(n, null, 2)}
-                </pre>
+                <div key={i} className="m-tile p-3 space-y-1">
+                  {(n?.data?.nickname || n?.data?.name) && (
+                    <div className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
+                      {n.data.nickname || n.data.name}
+                    </div>
+                  )}
+                  <div className="whitespace-pre-wrap break-words leading-relaxed">
+                    {formatForwardNodeText(n)}
+                  </div>
+                </div>
               ))}
             </div>
           </div>
