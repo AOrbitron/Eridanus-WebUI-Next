@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import {
   Paperclip,
   Trash2,
@@ -262,11 +261,7 @@ export const MasterChatPage: React.FC = () => {
     if (t === 'text') {
       const txt = String(d.text || '');
       if (isUser) return <span key={idx} className="whitespace-pre-wrap">{txt}</span>;
-      return (
-        <div key={idx} className="markdown-body">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{txt}</ReactMarkdown>
-        </div>
-      );
+      return <MarkdownRenderer key={idx} content={txt} />;
     }
     if (t === 'at') {
       return (

@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import {
   Search,
   Plus,
@@ -963,10 +962,8 @@ export const UsersPage: React.FC = () => {
                       <span>历史遗留数据（旧版 ai_llm 静态画像，仅供参考）</span>
                     </button>
                     {showLegacy && (
-                      <div className="mt-2.5 m-tile p-3.5 markdown-body">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {detail.basic.legacy_portrait}
-                        </ReactMarkdown>
+                      <div className="mt-2.5 m-tile p-3.5">
+                        <MarkdownRenderer content={detail.basic.legacy_portrait} />
                       </div>
                     )}
                   </section>

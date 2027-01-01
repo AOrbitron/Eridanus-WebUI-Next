@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { api, authUrl } from '@/lib/api';
 import { useAppStore } from '@/store/useAppStore';
+import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 
 type Provider = 'codex' | 'claude';
 type PermMode = 'full-auto' | 'ask' | 'readonly';
@@ -44,6 +45,7 @@ interface CliSession {
   channel_key: string;
   source: string;
   status: string;
+  created_at?: number;
   updated_at: number;
   turn_count: number;
   total_input_tokens: number;
@@ -148,6 +150,24 @@ function fmtClock(ts: number): string {
   if (!ts) return '';
   const d = new Date(ts * 1000);
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function fmtSessionTime(ts?: number): string {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const dayDiff = Math.round((startOfToday - startOfTarget) / 86400000);
+  if (dayDiff === 0) return hhmm;
+  if (dayDiff === 1) return `昨天 ${hhmm}`;
+  if (d.getFullYear() === now.getFullYear()) {
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hhmm}`;
+  }
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 const DiffViewer: React.FC<{ diff: string }> = ({ diff }) => {
@@ -320,6 +340,11 @@ export const CliWorkbenchPage: React.FC = () => {
           const sid = ev.session_id as string;
           const kind = ev.kind as string;
           const payload = ev.payload || {};
+
+          if (kind === 'default_model_updated' || kind === 'backend_reloaded') {
+            loadStatus();
+            loadSessions(false);
+          }
 
           if (kind === 'session_updated' || kind === 'turn_completed' || kind === 'turn_interrupted' || kind === 'approval_required' || kind === 'user_input_required' || kind === 'interaction_resolved') {
             loadSessions(false);
@@ -507,7 +532,16 @@ export const CliWorkbenchPage: React.FC = () => {
   }, [loadSessions, loadSessionDetail, scrollToBottom]);
 
   const filteredSessions = useMemo(
-    () => sessions.filter((s) => providerFilter === 'all' || s.provider === providerFilter),
+    () =>
+      sessions
+        .filter((s) => providerFilter === 'all' || s.provider === providerFilter)
+        .slice()
+        .sort((a, b) => {
+          const ta = a.updated_at || a.created_at || 0;
+          const tb = b.updated_at || b.created_at || 0;
+          if (tb !== ta) return tb - ta;
+          return (b.created_at || 0) - (a.created_at || 0);
+        }),
     [sessions, providerFilter],
   );
 
@@ -762,9 +796,13 @@ export const CliWorkbenchPage: React.FC = () => {
   const activeEffortOptions = useMemo(
     () =>
       activeSession
-        ? getEffortOptions(activeSession.provider, activeSession.model || '', activeSession.reasoning_effort || '')
+        ? getEffortOptions(
+            activeSession.provider,
+            activeSession.model || (activeSession.provider === 'codex' ? backendStatus?.codex?.default_model || '' : ''),
+            activeSession.reasoning_effort || '',
+          )
         : [],
-    [activeSession, getEffortOptions],
+    [activeSession, backendStatus, getEffortOptions],
   );
 
   const newSessionEffortOptions = useMemo(
@@ -867,26 +905,31 @@ export const CliWorkbenchPage: React.FC = () => {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className="text-[10px] uppercase m-mono px-1.5 py-0.5 rounded"
-                          style={{ background: 'var(--tile)', color: 'var(--ink)' }}
-                        >
-                          {s.provider}
-                        </span>
-                        <span className="text-[10px] px-1.5 py-0.5 rounded m-tile" style={{ color: 'var(--muted)' }}>
-                          {s.source === 'qq' ? 'QQ' : s.source === 'fc' ? 'AI调起' : 'Web'}
-                        </span>
-                        {waiting ? (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded font-medium" style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}>
-                            待确认
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="text-[10px] uppercase m-mono px-1.5 py-0.5 rounded shrink-0"
+                            style={{ background: 'var(--tile)', color: 'var(--ink)' }}
+                          >
+                            {s.provider}
                           </span>
-                        ) : running ? (
-                          <span className="inline-flex items-center gap-1 text-[10px]" style={{ color: 'var(--ok)' }}>
-                            <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: 'var(--ok)' }} />
-                            执行中
+                          <span className="text-[10px] px-1.5 py-0.5 rounded m-tile shrink-0" style={{ color: 'var(--muted)' }}>
+                            {s.source === 'qq' ? 'QQ' : s.source === 'fc' ? 'AI调起' : 'Web'}
                           </span>
-                        ) : null}
+                          {waiting ? (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0" style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}>
+                              待确认
+                            </span>
+                          ) : running ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] shrink-0" style={{ color: 'var(--ok)' }}>
+                              <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: 'var(--ok)' }} />
+                              执行中
+                            </span>
+                          ) : null}
+                        </div>
+                        <span className="text-[10px] m-mono shrink-0" style={{ color: 'var(--muted)' }}>
+                          {fmtSessionTime(s.updated_at || s.created_at)}
+                        </span>
                       </div>
                       <div className="text-xs font-medium truncate mt-1.5">{s.title || s.session_id}</div>
                       <div className="text-[11px] truncate mt-0.5 m-mono" style={{ color: 'var(--muted)' }}>
@@ -969,9 +1012,11 @@ export const CliWorkbenchPage: React.FC = () => {
                       style={{ color: 'var(--ink)' }}
                     >
                       <option value="">
-                        {backendStatus?.codex?.default_model
-                          ? `CLI 默认 (${backendStatus.codex.default_model})`
-                          : '默认模型'}
+                        {backendStatus?.codex?.global_default_model
+                          ? `全局默认 (${backendStatus.codex.global_default_model})`
+                          : backendStatus?.codex?.default_model
+                            ? `CLI 默认 (${backendStatus.codex.default_model})`
+                            : '默认模型'}
                       </option>
                       {activeSession.model && !codexModels.some((m) => m.id === activeSession.model) && (
                         <option value={activeSession.model}>{activeSession.model} (固定)</option>
@@ -984,7 +1029,12 @@ export const CliWorkbenchPage: React.FC = () => {
                     </select>
                   ) : (
                     <span className="m-mono truncate" style={{ color: 'var(--muted)' }}>
-                      {activeSession.model || 'CLI 默认'}
+                      {activeSession.model ||
+                        (activeSession.provider === 'claude' && backendStatus?.claude?.default_model
+                          ? `全局默认 (${backendStatus.claude.default_model})`
+                          : activeSession.provider === 'codex' && backendStatus?.codex?.default_model
+                            ? `${backendStatus.codex.global_default_model ? '全局默认' : 'CLI 默认'} (${backendStatus.codex.default_model})`
+                            : 'CLI 默认')}
                     </span>
                   )}
                 </div>
@@ -1093,10 +1143,10 @@ export const CliWorkbenchPage: React.FC = () => {
                         </button>
                         {showReason && (
                           <div
-                            className="px-3 pb-2.5 pt-0.5 text-[12px] whitespace-pre-wrap border-t"
+                            className="px-3 pb-2.5 pt-1.5 border-t"
                             style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
                           >
-                            {m.reasoning}
+                            <MarkdownRenderer content={m.reasoning} className="text-[12px]" />
                           </div>
                         )}
                       </div>
@@ -1164,8 +1214,8 @@ export const CliWorkbenchPage: React.FC = () => {
                     )}
 
                     {/* Assistant Body */}
-                    <div className="m-card p-4 text-[13px] leading-relaxed whitespace-pre-wrap break-words select-text">
-                      {m.content}
+                    <div className="m-card p-4 select-text">
+                      <MarkdownRenderer content={m.content || ''} />
                       <div
                         className="mt-2.5 pt-2 border-t flex flex-wrap items-center gap-3 text-[11px] m-mono"
                         style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
@@ -1216,10 +1266,10 @@ export const CliWorkbenchPage: React.FC = () => {
 
                     {liveRun.streaming_reasoning && (
                       <div
-                        className="px-3 py-2 rounded-lg m-tile text-[11.5px] max-h-32 overflow-y-auto whitespace-pre-wrap"
+                        className="px-3 py-2 rounded-lg m-tile max-h-32 overflow-y-auto"
                         style={{ color: 'var(--muted)' }}
                       >
-                        {liveRun.streaming_reasoning}
+                        <MarkdownRenderer content={liveRun.streaming_reasoning} className="text-[11.5px]" />
                       </div>
                     )}
 
@@ -1247,10 +1297,7 @@ export const CliWorkbenchPage: React.FC = () => {
                     )}
 
                     {liveRun.streaming_text && (
-                      <div className="text-[13px] leading-relaxed whitespace-pre-wrap break-words">
-                        {liveRun.streaming_text}
-                        <span className="inline-block w-1.5 h-3.5 ml-1 align-middle animate-pulse" style={{ background: 'var(--ink)' }} />
-                      </div>
+                      <MarkdownRenderer content={liveRun.streaming_text} streaming />
                     )}
                   </div>
                 </div>
